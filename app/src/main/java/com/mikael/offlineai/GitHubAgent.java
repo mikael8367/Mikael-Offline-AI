@@ -12,7 +12,6 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.util.Locale;
 
 /** GitHub tools exposed to the chat model. There is intentionally no delete or merge tool. */
 public final class GitHubAgent {
@@ -50,6 +49,19 @@ public final class GitHubAgent {
         addTool(tools, "github_list_pull_requests", "Lista pull requests do repositório.",
                 schema(new String[]{"repository"}, new String[]{"repository","state"},
                         new String[]{"repository"}));
+        addTool(tools, "github_read_issue", "Lê título, descrição, estado e metadados de uma issue.",
+                schema(new String[]{"repository","issue_number"}, new String[]{"repository","issue_number"},
+                        new String[]{"repository","issue_number"}));
+        addTool(tools, "github_read_pull_request", "Lê detalhes, descrição e branches de um pull request.",
+                schema(new String[]{"repository","pull_number"}, new String[]{"repository","pull_number"},
+                        new String[]{"repository","pull_number"}));
+        addTool(tools, "github_read_commit", "Lê detalhes de um commit e os arquivos alterados.",
+                schema(new String[]{"repository","ref"}, new String[]{"repository","ref"},
+                        new String[]{"repository","ref"}));
+        addTool(tools, "github_create_branch", "Cria uma branch a partir de outra branch ou referência. Pede confirmação.",
+                schema(new String[]{"repository","branch_name","from_ref"},
+                        new String[]{"repository","branch_name","from_ref"},
+                        new String[]{"repository","branch_name","from_ref"}));
         addTool(tools, "github_list_workflow_runs", "Consulta execuções recentes do GitHub Actions.",
                 schema(new String[]{"repository"}, new String[]{"repository","branch"},
                         new String[]{"repository"}));
@@ -130,6 +142,14 @@ public final class GitHubAgent {
             case "github_list_pull_requests":
                 return getList(token, "/repos/" + repo + "/pulls?per_page=30&state="
                         + safeState(args.optString("state", "open")), "pull requests");
+            case "github_read_issue":
+                return readIssue(token, repo, args.optInt("issue_number", 0));
+            case "github_read_pull_request":
+                return readPullRequest(token, repo, args.optInt("pull_number", 0));
+            case "github_read_commit":
+                return readCommit(token, repo, args.optString("ref", ""));
+            case "github_create_branch":
+                return createBranch(token, repo, args, confirmation);
             case "github_list_workflow_runs":
                 return getList(token, "/repos/" + repo + "/actions/runs?per_page=20"
                         + query("branch", args.optString("branch", "")), "workflow runs");
@@ -242,6 +262,60 @@ public final class GitHubAgent {
         return label+": "+out.toString();
     }
 
+    private static String readIssue(String token,String repo,int number)throws Exception{
+        if(number<=0)throw new Exception("Número de issue inválido.");
+        Response r=request("GET",API+"/repos/"+repo+"/issues/"+number,token,null);
+        JSONObject x=new JSONObject(r.body);
+        return new JSONObject().put("number",number).put("title",x.optString("title"))
+                .put("state",x.optString("state")).put("body",clip(x.optString("body",""),18000))
+                .put("html_url",x.optString("html_url")).put("comments",x.optInt("comments"))
+                .put("labels",x.optJSONArray("labels")).toString();
+    }
+
+    private static String readPullRequest(String token,String repo,int number)throws Exception{
+        if(number<=0)throw new Exception("Número de pull request inválido.");
+        Response r=request("GET",API+"/repos/"+repo+"/pulls/"+number,token,null);
+        JSONObject x=new JSONObject(r.body);
+        JSONObject head=x.optJSONObject("head"), base=x.optJSONObject("base");
+        return new JSONObject().put("number",number).put("title",x.optString("title"))
+                .put("state",x.optString("state")).put("body",clip(x.optString("body",""),18000))
+                .put("html_url",x.optString("html_url")).put("merged",x.optBoolean("merged"))
+                .put("head",head==null?"":head.optString("ref"))
+                .put("base",base==null?"":base.optString("ref"))
+                .put("mergeable",x.opt("mergeable")).toString();
+    }
+
+    private static String readCommit(String token,String repo,String ref)throws Exception{
+        if(ref==null||ref.trim().isEmpty())throw new Exception("Informe SHA ou referência do commit.");
+        Response r=request("GET",API+"/repos/"+repo+"/commits/"+enc(ref.trim()),token,null);
+        JSONObject x=new JSONObject(r.body);
+        JSONObject commit=x.optJSONObject("commit"), message=commit==null?null:commit.optJSONObject("message");
+        String fullMessage=commit==null?"":commit.optString("message","");
+        JSONArray files=x.optJSONArray("files"), out=new JSONArray();
+        if(files!=null)for(int i=0;i<files.length()&&i<40;i++){
+            JSONObject f=files.optJSONObject(i); if(f==null)continue;
+            out.put(new JSONObject().put("filename",f.optString("filename"))
+                    .put("status",f.optString("status")).put("additions",f.optInt("additions"))
+                    .put("deletions",f.optInt("deletions")).put("patch",clip(f.optString("patch",""),1200)));
+        }
+        return new JSONObject().put("sha",x.optString("sha"))
+                .put("message",fullMessage).put("html_url",x.optString("html_url"))
+                .put("files",out).toString();
+    }
+
+    private static String createBranch(String token,String repo,JSONObject args,Confirmation confirmation)throws Exception{
+        String name=required(args,"branch_name"), from=required(args,"from_ref");
+        if(!isSafeBranchName(name))throw new Exception("Nome de branch inválido.");
+        Response source=request("GET",API+"/repos/"+repo+"/git/ref/heads/"+encodePath(from),token,null);
+        String sha=new JSONObject(source.body).optJSONObject("object").optString("sha","");
+        if(sha.isEmpty())throw new Exception("Não foi possível localizar a referência de origem.");
+        requireConfirmation(confirmation,"Criar branch em "+repo,
+                "Nova branch: "+name+"\\nCriada a partir de: "+from+"\\nSHA inicial: "+sha);
+        JSONObject payload=new JSONObject().put("ref","refs/heads/"+name).put("sha",sha);
+        Response created=request("POST",API+"/repos/"+repo+"/git/refs",token,payload);
+        return "Branch criada: "+new JSONObject(created.body).optString("ref",created.body);
+    }
+
     private static String createIssue(String token,String repo,JSONObject args,Confirmation confirmation)throws Exception{
         String title=required(args,"title"), body=args.optString("body","");
         requireConfirmation(confirmation,"Criar issue em "+repo,"Título: "+title+"\n\n"+clip(body,1500));
@@ -255,9 +329,9 @@ public final class GitHubAgent {
         if(path.isEmpty()||content.isEmpty()) throw new Exception("Caminho e conteúdo são obrigatórios.");
         if(content.length()>90000) throw new Exception("Conteúdo muito grande para uma única operação. Limite: 90 mil caracteres.");
         String branch=args.optString("branch","");
-        String url=API+"/repos/"+repo+"/contents/"+encodePath(path);
-        if(!branch.isEmpty()) url+="?ref="+enc(branch);
-        Response existing=requestAllowNotFound("GET",url,token,null);
+        String writeUrl=API+"/repos/"+repo+"/contents/"+encodePath(path);
+        String lookupUrl=writeUrl+(branch.isEmpty()?"":"?ref="+enc(branch));
+        Response existing=requestAllowNotFound("GET",lookupUrl,token,null);
         String sha=existing.status==200?new JSONObject(existing.body).optString("sha",""):"";
         if(update && sha.isEmpty()) throw new Exception("Arquivo não encontrado. Use github_create_file para criar.");
         if(!update && !sha.isEmpty()) throw new Exception("O arquivo já existe. A IA não irá sobrescrever; use github_update_file.");
@@ -270,7 +344,7 @@ public final class GitHubAgent {
                 .put("content",Base64.encodeToString(content.getBytes(StandardCharsets.UTF_8),Base64.NO_WRAP));
         if(!branch.isEmpty())payload.put("branch",branch);
         if(update)payload.put("sha",sha);
-        Response r=request("PUT",url,token,payload);
+        Response r=request("PUT",writeUrl,token,payload);
         JSONObject json=new JSONObject(r.body);
         JSONObject savedContent = json.optJSONObject("content");
         String html = savedContent == null ? "" : savedContent.optString("html_url", "");
@@ -315,6 +389,13 @@ public final class GitHubAgent {
         String value=args.optString(key,"").trim();
         if(value.isEmpty())throw new Exception("Parâmetro obrigatório ausente: "+key);
         return value;
+    }
+
+    public static boolean isSafeBranchName(String name){
+        if(name==null||name.trim().isEmpty()||name.startsWith("/")||name.endsWith("/")
+                ||name.endsWith(".lock")||name.contains("..")||name.contains("@{")
+                ||name.contains("//")||name.contains("\\\\")||name.indexOf(' ')>=0)return false;
+        return name.matches("[A-Za-z0-9._/-]+");
     }
 
     public static boolean isSafeRepository(String repo){
