@@ -1,90 +1,87 @@
 # Mikael Offline AI
 
-Aplicativo Android nativo para conversar com provedores de IA, anexar conteúdo e baixar modelos GGUF.
+Aplicativo Android nativo para conversar com modelos locais GGUF e provedores de IA pela internet.
 
-## Funcionalidades desta versão
+## Motor local
 
-- Interface com abas inferiores: **Chat**, **Modelos**, **GitHub** e **Ajustes**, com transições animadas.
-- Provedores de IA selecionáveis: OpenAI, OpenRouter, Groq, DeepSeek, Together AI, Mistral AI, Cerebras, Fireworks AI e endpoint personalizado.
-- Campo para API key e ID de modelo, com consulta da rota `/models` para carregar os modelos disponíveis ao token.
-- Chat por API usando a internet do próprio aparelho. Não há servidor intermediário deste projeto.
-- Anexo de imagens JPG, PNG, WEBP e GIF (até duas imagens por mensagem, 4 MB cada), sujeito ao suporte de visão do modelo.
-- Anexo de arquivos de texto e código, como TXT, Markdown, JSON, XML, Java, Kotlin, Python, C/C++, JavaScript, YAML e outros formatos textuais (até 300 KB por arquivo).
-- Conexão GitHub por token fine-grained: verifica o usuário e lista até 12 repositórios recentes. Esta integração é somente de leitura; não faz commits, não edita arquivos e não apaga nada.
-- Chaves de API e token GitHub protegidos com AES-GCM e uma chave criada no Android Keystore.
-- Controle para habilitar/desabilitar o uso de internet no app. Começa desabilitado.
-- Catálogo de modelos GGUF com download em segundo plano pelo Android DownloadManager.
+O projeto integra o **llama.cpp** como biblioteca C/C++ nativa, exposta ao Java por JNI.
 
-## Limitação importante dos modelos offline
+- Versão fixada: release `b13504` do repositório oficial `ggml-org/llama.cpp`.
+- ABI incluída no APK: `arm64-v8a`.
+- Execução: CPU, sem depender de Vulkan, OpenCL ou drivers gráficos específicos.
+- Contexto inicial: 1.024 tokens; resposta limitada inicialmente a 128 tokens.
+- Threads de CPU: 3.
+- O modelo é lido de um arquivo GGUF na pasta privada do aplicativo.
+- O motor local desta integração é somente texto. Imagens continuam disponíveis no modo API para modelos com visão.
 
-O aplicativo **baixa e armazena** os arquivos GGUF, mas o motor nativo de inferência ainda não foi integrado. Portanto, nesta versão, baixar ou importar um GGUF não permite conversar com ele offline. O chat funcional desta versão usa uma API configurada pelo usuário.
+Os limites de contexto e geração são conservadores para aparelhos com pouca memória e podem ser ajustados depois de testes no dispositivo. Não existe garantia de que todos os GGUF serão carregados: arquitetura do modelo, memória livre e espaço de armazenamento influenciam o resultado.
 
-Modelos do catálogo:
+## Usar a IA offline
 
-| Modelo | Tamanho aproximado | Observação |
-|---|---:|---|
-| SmolLM2 360M Instruct Q4_K_M | 271 MB | Geral e compacto |
-| Qwen2.5 0.5B Instruct Q4_K_M | 398 MB | Geral |
-| Qwen2.5-Coder 0.5B Q4_K_M | 398 MB | Especializado em programação |
-| Qwen2.5-Coder 1.5B Q4_K_M | 986 MB | Mais pesado; pode ficar lento em celulares modestos |
+1. Instale o APK ARM64 gerado pelo workflow **Android APK**.
+2. Abra a aba **Modelos**.
+3. Baixe um modelo GGUF pequeno ou importe um arquivo GGUF que já esteja no aparelho.
+4. Aguarde o download terminar e toque em **Usar este modelo offline**.
+5. Abra a aba **Chat** e habilite **Usar IA offline neste aparelho**.
+6. Envie uma mensagem. O processamento acontece localmente; a conexão de internet pode ficar desligada.
 
-Tamanhos e arquivos vêm dos repositórios GGUF de [bartowski no Hugging Face](https://huggingface.co/bartowski). Verifique o espaço livre antes de baixar.
+Para começar em aparelhos modestos, escolha um modelo pequeno, como o Qwen2.5-Coder 0.5B Q4_K_M ou o SmolLM2 360M Q4_K_M. Feche aplicativos pesados e deixe memória livre antes de carregar o modelo. Modelos maiores podem provocar lentidão ou falta de memória.
 
-## APIs e privacidade
+## APIs online
 
-- O app envia as mensagens, imagens e arquivos textuais diretamente ao endpoint do provedor escolhido quando o usuário habilita internet e envia uma conversa.
-- O provedor escolhido recebe o conteúdo necessário para responder e aplica seus próprios termos, limites, preços e regras.
-- As chaves não são escritas no código-fonte nem no README. São criptografadas no armazenamento privado do app.
-- Todos os endpoints personalizados precisam usar HTTPS.
-- Os modelos e APIs disponíveis, seus preços e seus limites são definidos pelos respectivos serviços; o app não promete uso gratuito.
-- Imagens dependem de um modelo com suporte a visão. Nem todo ID de modelo aceita imagens.
-- O aplicativo não inclui opção para desativar ou contornar salvaguardas dos serviços conectados.
+Provedores disponíveis: OpenAI, OpenRouter, Groq, DeepSeek, Together AI, Mistral AI, Cerebras, Fireworks AI e endpoint personalizado.
 
-## Conectar o GitHub
+O usuário informa sua própria API key e o ID do modelo. O aplicativo consulta `/models` quando o endpoint oferece essa rota e envia mensagens para `/chat/completions`. Os provedores definem seus próprios custos, limites, modelos disponíveis e regras.
 
-1. Gere um token fine-grained nas configurações do GitHub.
-2. Selecione apenas os repositórios necessários.
-3. Para visualizar somente metadados de repositórios, conceda apenas **Metadata: Read-only** quando exigido.
-4. Cole o token na aba GitHub e toque em **Salvar token e conectar**.
+O modo API pode aceitar imagens quando o modelo escolhido oferece visão. A disponibilidade de visão não é universal.
 
-A integração atual só consulta o usuário autenticado e os repositórios. Ela não realiza operações de escrita.
+## Arquivos e anexos
 
-## Compilar o APK pelo celular
+- No modo API: imagens JPG, PNG, WEBP e GIF (até duas por mensagem, com limite local de 4 MB cada), além de arquivos de texto e código.
+- No modo local: arquivos textuais/código são incorporados ao prompt. Imagens e formatos binários não são processados pelo motor de texto.
+- O texto de cada arquivo anexado é limitado para proteger a memória do dispositivo.
 
-O GitHub Actions compila e publica o arquivo `app-debug.apk` diretamente como artefato.
+## GitHub
 
-1. Abra a aba **Actions** do repositório.
-2. Selecione **Android APK**.
-3. Toque em **Run workflow** e selecione a branch `main`.
-4. Quando terminar, abra a execução e baixe o artefato `app-debug.apk`.
-5. Abra o APK no Android para instalar.
+A conexão por token fine-grained verifica a conta e lista repositórios. O token é protegido com AES-GCM por uma chave do Android Keystore.
 
-O workflow também roda automaticamente após alterações relevantes na branch `main`.
+A integração GitHub atual é somente leitura. Ela não faz commits, não altera arquivos e não apaga nada.
 
-## Requisitos
+## Segurança e privacidade
+
+- O uso de internet começa desabilitado e pode ser ativado em Ajustes.
+- As requisições de API e GitHub saem diretamente do aparelho.
+- As chaves ficam no armazenamento privado do aplicativo, criptografadas com Android Keystore.
+- Os endpoints personalizados precisam usar HTTPS.
+- Quando o modo API está ativo, as mensagens e os anexos enviados são recebidos pelo provedor selecionado e tratados conforme as condições desse serviço.
+
+## Build Android
+
+O GitHub Actions compila o APK com:
 
 - JDK 17
 - Gradle 8.9
 - Android Gradle Plugin 8.7.3
 - Android SDK Platform 35
-- Android Build Tools 35.0.0
-- JUnit 4.13.2
-- Android mínimo configurado: API 26 (Android 8.0)
+- Android NDK 29.0.14206865
+- CMake 3.22.1
+- llama.cpp release b13504
 
-O Galaxy A12 com Android 12 atende ao requisito mínimo do aplicativo. Isso não garante que o futuro runtime local ou modelos maiores terão desempenho adequado nesse aparelho.
-
-## Testes
-
-O workflow executa:
+Comando de build/teste:
 
 ```bash
-gradle --no-daemon clean testDebugUnitTest assembleDebug
+gradle --no-daemon clean testDebugUnitTest assembleDebug --stacktrace
 ```
 
-Os testes atuais cobrem a validação da extensão GGUF e a configuração do catálogo de provedores.
+O APK é publicado diretamente como artefato do GitHub Actions. O build é destinado a ARM64 (`arm64-v8a`).
+
+## Estado de validação
+
+A integração Java/JNI/CMake está na branch `main`. A compilação ARM64 atual precisa terminar com sucesso no GitHub Actions para validar a compatibilidade da API nativa. A geração de texto também precisa ser testada em um aparelho físico com um modelo GGUF real; um build bem-sucedido, sozinho, não comprova desempenho ou estabilidade em todos os celulares.
 
 ## Estrutura
 
-- `app/`: aplicativo Android.
-- `app/src/main/java/com/mikael/offlineai/`: interface, armazenamento seguro, clientes de API/GitHub e catálogo GGUF.
+- `app/src/main/java/com/mikael/offlineai/`: interface, fluxo do chat, seleção de modelos e facade JNI.
+- `app/src/main/cpp/`: integração C++ do llama.cpp.
+- `app/src/main/cpp/CMakeLists.txt`: busca e configura a versão fixa do motor nativo.
 - `.github/workflows/android-apk.yml`: build e publicação do APK.
