@@ -19,7 +19,6 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.util.Locale;
 
 public class MainActivity extends Activity {
     private static final int REQUEST_MODEL = 4102;
@@ -215,7 +214,7 @@ public class MainActivity extends Activity {
 
         Uri uri = data.getData();
         String fileName = queryDisplayName(uri);
-        if (!fileName.toLowerCase(Locale.ROOT).endsWith(".gguf")) {
+        if (!ModelFileValidator.hasGgufExtension(fileName)) {
             Toast.makeText(this, "Selecione um arquivo com extensão .gguf.", Toast.LENGTH_LONG).show();
             return;
         }
