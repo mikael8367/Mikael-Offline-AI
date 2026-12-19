@@ -3,8 +3,12 @@ project(mikael_llama_android LANGUAGES C CXX)
 
 include(FetchContent)
 
+# Static llama/ggml targets are linked into the JNI shared library.
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
 # Keep the native build CPU-only and portable across Android ARM64 devices.
 set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+set(GGML_CPU_KLEIDIAI OFF CACHE BOOL "" FORCE)
 set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
 set(GGML_LLAMAFILE OFF CACHE BOOL "" FORCE)
 set(GGML_BUILD_TESTS OFF CACHE BOOL "" FORCE)
