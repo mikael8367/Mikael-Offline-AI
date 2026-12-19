@@ -456,8 +456,16 @@ public class MainActivity extends Activity {
             @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
         });
 
-        TextView save = actionButton("Salvar configuração da IA", this::saveApiSettings, accent);
+        TextView save = actionButton("Salvar configuração da IA", () -> saveApiSettings(), accent);
         page.addView(save);
+        page.addView(gap(8));
+        TextView clearApi = actionButton("Remover API key salva deste provedor", () -> {
+            removeSecret("api_" + selectedProviderId());
+            providerApiKey.setText("");
+            providerApiKey.setHint("API key removida. Digite uma nova para usar.");
+            Toast.makeText(this, "API key removida deste aparelho.", Toast.LENGTH_SHORT).show();
+        }, surface2);
+        page.addView(clearApi);
         page.addView(gap(8));
         TextView models = actionButton("Testar API e carregar modelos", this::discoverModels, surface2);
         page.addView(models);
@@ -530,6 +538,7 @@ public class MainActivity extends Activity {
                 });
             } catch (Exception error) {
                 runOnUiThread(() -> {
+                    attachments.addAll(sentAttachments);
                     sending = false;
                     history.add(safeMessage("assistant", "Não foi possível enviar: " + error.getMessage()));
                     showTab(0, false);
@@ -774,14 +783,14 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void saveApiSettings() {
+    private boolean saveApiSettings() {
         ProviderCatalog.Provider provider = (ProviderCatalog.Provider) providerSpinner.getSelectedItem();
         String base = providerBaseUrl.getText().toString().trim();
         String model = providerModel.getText().toString().trim();
         String key = providerApiKey.getText().toString().trim();
         if (base.isEmpty() || !base.startsWith("https://")) {
             Toast.makeText(this, "Informe uma URL base HTTPS válida.", Toast.LENGTH_LONG).show();
-            return;
+            return false;
         }
         settings.edit()
                 .putString(KEY_PROVIDER, provider.id)
@@ -789,15 +798,16 @@ public class MainActivity extends Activity {
                 .putString(KEY_MODEL_ID, model)
                 .apply();
         if (!key.isEmpty()) {
-            putSecret("api_" + provider.id, key);
+            if (!putSecret("api_" + provider.id, key)) return false;
             providerApiKey.setText("");
             providerApiKey.setHint("Chave salva. Digite para substituir.");
         }
         Toast.makeText(this, "Configuração da IA salva.", Toast.LENGTH_SHORT).show();
+        return true;
     }
 
     private void discoverModels() {
-        saveApiSettings();
+        if (!saveApiSettings()) return;
         String providerId = selectedProviderId();
         String base = providerBaseUrl.getText().toString().trim();
         String key = providerApiKey.getText().toString().trim();
@@ -920,15 +930,17 @@ public class MainActivity extends Activity {
         return secretStore == null ? "" : secretStore.get(name);
     }
 
-    private void putSecret(String name, String value) {
+    private boolean putSecret(String name, String value) {
         if (secretStore == null) {
             Toast.makeText(this, "O armazenamento seguro do Android não está disponível.", Toast.LENGTH_LONG).show();
-            return;
+            return false;
         }
         try {
             secretStore.put(name, value);
+            return true;
         } catch (Exception error) {
             Toast.makeText(this, "Não foi possível proteger a credencial no dispositivo.", Toast.LENGTH_LONG).show();
+            return false;
         }
     }
 
