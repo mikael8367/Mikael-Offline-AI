@@ -22,6 +22,22 @@ public class GitHubAgentTest {
     }
 
     @Test
+    public void acceptsSafeBranchNames() {
+        assertTrue(GitHubAgent.isSafeBranchName("feature/github-tools"));
+        assertTrue(GitHubAgent.isSafeBranchName("release-1.2"));
+    }
+
+    @Test
+    public void rejectsUnsafeBranchNames() {
+        assertFalse(GitHubAgent.isSafeBranchName(null));
+        assertFalse(GitHubAgent.isSafeBranchName("../main"));
+        assertFalse(GitHubAgent.isSafeBranchName("feature//bad"));
+        assertFalse(GitHubAgent.isSafeBranchName("main.lock"));
+        assertFalse(GitHubAgent.isSafeBranchName("feature bad"));
+        assertFalse(GitHubAgent.isSafeBranchName("branch."));
+    }
+
+    @Test
     public void acceptsSafeRepositoryPaths() {
         assertTrue(GitHubAgent.isSafePath(""));
         assertTrue(GitHubAgent.isSafePath("README.md"));
