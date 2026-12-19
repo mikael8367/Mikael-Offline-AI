@@ -157,7 +157,7 @@ Java_com_mikael_offlineai_LocalLlama_nativeLoadModel(
     const int context_size = std::max(512, std::min(2048, static_cast<int>(requested_context)));
     const int thread_count = std::max(1, std::min(4, static_cast<int>(requested_threads)));
     context_params.n_ctx = static_cast<uint32_t>(context_size);
-    context_params.n_batch = static_cast<uint32_t>(std::min(context_size, 256));
+    context_params.n_batch = static_cast<uint32_t>(context_size);
     context_params.n_ubatch = static_cast<uint32_t>(std::min(context_size, 128));
     context_params.n_threads = thread_count;
     context_params.n_threads_batch = thread_count;
@@ -233,7 +233,7 @@ Java_com_mikael_offlineai_LocalLlama_nativeGenerate(
                 prompt_tokens.end() - max_prompt_tokens);
     }
 
-    llama_memory_clear(llama_get_memory(g_context), true);
+    llama_memory_clear(llama_get_memory(g_context), false);
     llama_sampler_reset(g_sampler);
 
     const llama_token * input_tokens = prompt_tokens.data();
@@ -260,23 +260,14 @@ Java_com_mikael_offlineai_LocalLlama_nativeGenerate(
         const llama_token next_token = llama_sampler_sample(g_sampler, g_context, -1);
         if (llama_vocab_is_eog(g_vocab, next_token)) break;
 
-        char small_buffer[512];
-        int32_t piece_size = llama_token_to_piece(
-                g_vocab, next_token, small_buffer, sizeof(small_buffer), 0, true);
+        char piece_buffer[512];
+        const int32_t piece_size = llama_token_to_piece(
+                g_vocab, next_token, piece_buffer, sizeof(piece_buffer), 0, true);
         if (piece_size < 0) {
-            const int32_t required = -piece_size;
-            if (required <= 0 || required > 64 * 1024) {
-                return to_java(env, "ERROR: O token gerado excedeu o limite de conversão.");
-            }
-            std::vector<char> large_buffer(static_cast<size_t>(required));
-            piece_size = llama_token_to_piece(
-                    g_vocab, next_token, large_buffer.data(), required, 0, true);
-            if (piece_size < 0) {
-                return to_java(env, "ERROR: Falha ao converter um token gerado em texto.");
-            }
-            response.append(large_buffer.data(), static_cast<size_t>(piece_size));
-        } else if (piece_size > 0) {
-            response.append(small_buffer, static_cast<size_t>(piece_size));
+            return to_java(env, "ERROR: Falha ao converter um token gerado em texto.");
+        }
+        if (piece_size > 0) {
+            response.append(piece_buffer, static_cast<size_t>(piece_size));
         }
 
         input_tokens = &next_token;
