@@ -362,7 +362,8 @@ public class MainActivity extends Activity {
         for (ModelCatalog.Model model : ModelCatalog.all()) {
             File file = ModelCatalog.localFile(this, model);
             boolean downloading = downloadInProgress(model);
-            boolean active = file.isFile() && file.getAbsolutePath().equals(selectedPath);
+            boolean available = file.isFile() && file.length() > 0 && !downloading;
+            boolean active = available && file.getAbsolutePath().equals(selectedPath);
 
             String status = downloading
                     ? "Download em andamento · veja as notificações do Android"
@@ -379,7 +380,7 @@ public class MainActivity extends Activity {
             detail.setPadding(0, dp(7), 0, dp(10));
             modelCard.addView(detail);
 
-            if (file.exists()) {
+            if (available) {
                 TextView use = actionButton(active ? "Modelo selecionado" : "Usar este modelo offline",
                         () -> selectLocalModel(file, model.title), active ? surface2 : accent);
                 use.setEnabled(!active);
@@ -388,10 +389,10 @@ public class MainActivity extends Activity {
             }
 
             String buttonText = downloading ? "Download em andamento"
-                    : file.exists() ? "Baixado no aparelho" : "Baixar modelo";
+                    : available ? "Baixado no aparelho" : "Baixar modelo";
             TextView download = actionButton(buttonText,
-                    () -> downloadModel(model), file.exists() || downloading ? surface2 : accent);
-            download.setEnabled(!file.exists() && !downloading);
+                    () -> downloadModel(model), available || downloading ? surface2 : accent);
+            download.setEnabled(!available && !downloading);
             modelCard.addView(download);
             page.addView(modelCard);
             page.addView(gap(10));
