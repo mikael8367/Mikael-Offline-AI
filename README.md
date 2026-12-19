@@ -77,7 +77,7 @@ O APK é publicado diretamente como artefato do GitHub Actions. O build é desti
 
 ## Estado de validação
 
-A integração Java/JNI/CMake está na branch `main`. A compilação ARM64 atual precisa terminar com sucesso no GitHub Actions para validar a compatibilidade da API nativa. A geração de texto também precisa ser testada em um aparelho físico com um modelo GGUF real; um build bem-sucedido, sozinho, não comprova desempenho ou estabilidade em todos os celulares.
+A integração Java/JNI/CMake foi compilada com sucesso pelo GitHub Actions em 19 de dezembro de 2026. O APK ARM64 gerado inclui `lib/arm64-v8a/libmikael_llama.so` e os métodos JNI de carregamento, geração e liberação do modelo. A geração de texto ainda precisa ser testada em um aparelho físico com um modelo GGUF real; o build bem-sucedido comprova a compilação e o empacotamento, mas não comprova desempenho ou estabilidade em todos os celulares.
 
 ## Estrutura
 
