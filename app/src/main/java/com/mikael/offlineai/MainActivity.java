@@ -126,6 +126,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         super.onDestroy();
         io.shutdown();
+        LocalLlama.unload();
     }
 
     private void buildShell() {
@@ -351,7 +352,7 @@ public class MainActivity extends Activity {
         page.addView(gap(10));
         page.addView(card("MODELO ATIVO",
                 selectedPath.isEmpty() ? "Nenhum modelo selecionado." : selectedName
-                        + "\\n" + (new File(selectedPath).isFile() ? "Arquivo disponível" : "Arquivo não encontrado")));
+                        + "\n" + (new File(selectedPath).isFile() ? "Arquivo disponível" : "Arquivo não encontrado")));
         page.addView(gap(10));
 
         TextView imported = actionButton("Importar arquivo GGUF do aparelho", this::openModelPicker, surface2);
@@ -360,12 +361,12 @@ public class MainActivity extends Activity {
 
         for (ModelCatalog.Model model : ModelCatalog.all()) {
             File file = ModelCatalog.localFile(this, model);
-            boolean downloading = !file.exists() && downloadInProgress(model);
+            boolean downloading = downloadInProgress(model);
             boolean active = file.isFile() && file.getAbsolutePath().equals(selectedPath);
 
-            String status = file.exists()
-                    ? "Baixado · " + formatBytes(file.length())
-                    : downloading ? "Download em andamento · veja as notificações do Android"
+            String status = downloading
+                    ? "Download em andamento · veja as notificações do Android"
+                    : file.exists() ? "Arquivo disponível · " + formatBytes(file.length())
                     : (model.recommended ? "Recomendado para começar" : "Modelo maior · pode ficar lento");
 
             LinearLayout modelCard = new LinearLayout(this);
@@ -373,7 +374,7 @@ public class MainActivity extends Activity {
             modelCard.setPadding(dp(15), dp(14), dp(15), dp(14));
             modelCard.setBackground(round(surface, 17));
             modelCard.addView(text(model.title, 15, primaryText, true));
-            TextView detail = text(model.sizeLabel + "\\n" + model.description + "\\n" + status,
+            TextView detail = text(model.sizeLabel + "\n" + model.description + "\n" + status,
                     12, secondaryText, false);
             detail.setPadding(0, dp(7), 0, dp(10));
             modelCard.addView(detail);
@@ -386,8 +387,8 @@ public class MainActivity extends Activity {
                 modelCard.addView(gap(7));
             }
 
-            String buttonText = file.exists() ? "Baixado no aparelho"
-                    : downloading ? "Download em andamento" : "Baixar modelo";
+            String buttonText = downloading ? "Download em andamento"
+                    : file.exists() ? "Baixado no aparelho" : "Baixar modelo";
             TextView download = actionButton(buttonText,
                     () -> downloadModel(model), file.exists() || downloading ? surface2 : accent);
             download.setEnabled(!file.exists() && !downloading);
@@ -654,8 +655,8 @@ public class MainActivity extends Activity {
             }
             String contents = new String(
                     readBytes(attachment.uri, MAX_TEXT_BYTES), StandardCharsets.UTF_8);
-            current.append("\\n\\n--- Arquivo: ").append(attachment.name)
-                    .append(" ---\\n").append(contents)
+            current.append("\n\n--- Arquivo: ").append(attachment.name)
+                    .append(" ---\n").append(contents)
                     .append("\\n--- Fim do arquivo ---");
         }
 
@@ -671,9 +672,9 @@ public class MainActivity extends Activity {
             String label = "assistant".equals(role) ? "Assistente" : "Usuário";
             String value = item.optString("content", "");
             if (value.length() > 2500) value = value.substring(value.length() - 2500);
-            prompt.append(label).append(": ").append(value).append("\\n");
+            prompt.append(label).append(": ").append(value).append("\n");
         }
-        prompt.append("Usuário: ").append(current).append("\\nAssistente:");
+        prompt.append("Usuário: ").append(current).append("\nAssistente:");
         if (prompt.length() > 18000) {
             throw new Exception("O contexto ficou muito grande. Remova arquivos grandes ou reduza o histórico.");
         }
