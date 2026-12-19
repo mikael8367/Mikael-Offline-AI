@@ -53,6 +53,9 @@ public class MainActivity extends Activity {
     private static final String KEY_BASE_URL = "api_base_url";
     private static final String KEY_MODEL_ID = "api_model_id";
     private static final String KEY_INTERNET = "internet_enabled";
+    private static final String KEY_LOCAL_ENABLED = "local_ai_enabled";
+    private static final String KEY_LOCAL_MODEL_PATH = "local_model_path";
+    private static final String KEY_LOCAL_MODEL_NAME = "local_model_name";
     private static final int MAX_ATTACHMENTS = 5;
     private static final int MAX_IMAGE_BYTES = 4 * 1024 * 1024;
     private static final int MAX_TEXT_BYTES = 300 * 1024;
@@ -213,18 +216,48 @@ public class MainActivity extends Activity {
         LinearLayout page = page();
         page.addView(text("Conversa", 20, primaryText, true));
         page.addView(gap(8));
+
+        boolean localEnabled = settings.getBoolean(KEY_LOCAL_ENABLED, false);
+        String localModelName = settings.getString(KEY_LOCAL_MODEL_NAME, "");
         String provider = ProviderCatalog.byId(settings.getString(KEY_PROVIDER, "openai")).title;
         String model = settings.getString(KEY_MODEL_ID, "");
-        page.addView(card("IA SELECIONADA",
-                provider + (model.isEmpty() ? " · configure um modelo em Ajustes" : " · " + model)));
-        page.addView(gap(10));
+        String selectedDescription = localEnabled
+                ? "Offline · " + (localModelName.isEmpty() ? "selecione um modelo na aba Modelos" : localModelName)
+                : provider + (model.isEmpty() ? " · configure um modelo em Ajustes" : " · " + model);
+        page.addView(card("IA SELECIONADA", selectedDescription));
+        page.addView(gap(8));
+
+        Switch localSwitch = new Switch(this);
+        localSwitch.setText("Usar IA offline neste aparelho");
+        localSwitch.setTextColor(primaryText);
+        localSwitch.setTextSize(14);
+        localSwitch.setChecked(localEnabled);
+        localSwitch.setOnCheckedChangeListener((button, checked) -> {
+            settings.edit().putBoolean(KEY_LOCAL_ENABLED, checked).apply();
+            if (checked && settings.getString(KEY_LOCAL_MODEL_PATH, "").isEmpty()) {
+                Toast.makeText(this, "Escolha um modelo GGUF na aba Modelos.", Toast.LENGTH_LONG).show();
+                showTab(1, true);
+            } else {
+                Toast.makeText(this, checked
+                        ? "Modo offline ativado. As mensagens serão processadas no aparelho."
+                        : "Modo API ativado.", Toast.LENGTH_SHORT).show();
+                showTab(0, false);
+            }
+        });
+        LinearLayout modeBox = new LinearLayout(this);
+        modeBox.setOrientation(LinearLayout.VERTICAL);
+        modeBox.setPadding(dp(14), dp(9), dp(14), dp(9));
+        modeBox.setBackground(round(surface, 14));
+        modeBox.addView(localSwitch);
+        page.addView(modeBox);
+        page.addView(gap(8));
 
         LinearLayout messages = new LinearLayout(this);
         messages.setOrientation(LinearLayout.VERTICAL);
         if (history.isEmpty()) {
             messages.addView(card("COMECE AQUI",
-                    "Configure uma API em Ajustes para conversar pela internet. " +
-                    "Na aba Modelos você pode baixar arquivos GGUF para uso local quando o motor offline estiver integrado."));
+                    "Ative o modo offline e selecione um GGUF para conversar sem internet. " +
+                    "Ou configure um provedor em Ajustes para usar uma API."));
         } else {
             for (JSONObject item : history) {
                 String role = item.optString("role", "assistant");
@@ -239,14 +272,19 @@ public class MainActivity extends Activity {
         messageScroll.setPadding(dp(8), dp(8), dp(8), dp(8));
         messageScroll.addView(messages);
         LinearLayout.LayoutParams messageParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(270));
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(250));
         page.addView(messageScroll, messageParams);
         page.addView(gap(10));
 
-        chatStatus = text(sending ? "Enviando..." : networkAllowed()
+        String statusText;
+        if (sending) statusText = "Processando...";
+        else if (localEnabled) statusText = LocalLlama.isAvailable()
+                ? "Motor llama.cpp · CPU · geração local"
+                : "Motor local ausente neste APK. Recompile o build ARM64.";
+        else statusText = networkAllowed()
                 ? "Internet do aparelho habilitada para chamadas de API."
-                : "Internet desabilitada. Ative em Ajustes para usar APIs e baixar modelos.",
-                11, secondaryText, false);
+                : "Internet desabilitada. Ative em Ajustes para usar APIs.";
+        chatStatus = text(statusText, 11, secondaryText, false);
         page.addView(chatStatus);
         page.addView(gap(8));
 
@@ -291,13 +329,14 @@ public class MainActivity extends Activity {
             }, surface2));
         }
         page.addView(gap(8));
-        TextView send = actionButton(sending ? "Enviando..." : "Enviar mensagem", this::sendMessage, accent);
+        TextView send = actionButton(sending ? "Processando..." : "Enviar mensagem", this::sendMessage, accent);
         send.setEnabled(!sending);
         page.addView(send);
         page.addView(gap(12));
         page.addView(card("ANEXOS",
-                "Fotos são enviadas como imagens quando o modelo escolhido oferece visão. " +
-                "Arquivos de texto e código são incluídos no contexto; formatos binários não são interpretados nesta versão."));
+                localEnabled
+                        ? "O motor GGUF desta versão é de texto. Fotos não são processadas no modo offline; mude para API para usar imagens com modelos compatíveis. Arquivos de texto e código podem ser enviados ao modelo local."
+                        : "Fotos são enviadas como imagens quando o modelo de API oferece visão. Arquivos de texto e código são incluídos no contexto; formatos binários não são interpretados."));
         return page;
     }
 
@@ -305,10 +344,15 @@ public class MainActivity extends Activity {
         LinearLayout page = page();
         page.addView(text("Modelos offline", 20, primaryText, true));
         page.addView(gap(8));
-        page.addView(card("COMO FUNCIONA",
-                "Os arquivos GGUF são baixados diretamente para a pasta privada do aplicativo. " +
-                "Atenção: este build já baixa e guarda os modelos, mas ainda não contém o motor de inferência para executá-los."));
-        page.addView(gap(12));
+        String selectedPath = settings.getString(KEY_LOCAL_MODEL_PATH, "");
+        String selectedName = settings.getString(KEY_LOCAL_MODEL_NAME, "");
+        page.addView(card("MOTOR LOCAL",
+                "llama.cpp é integrado ao APK ARM64. Baixe ou importe um arquivo GGUF, selecione-o e ative o modo offline na aba Chat. A primeira carga do modelo pode demorar."));
+        page.addView(gap(10));
+        page.addView(card("MODELO ATIVO",
+                selectedPath.isEmpty() ? "Nenhum modelo selecionado." : selectedName
+                        + "\\n" + (new File(selectedPath).isFile() ? "Arquivo disponível" : "Arquivo não encontrado")));
+        page.addView(gap(10));
 
         TextView imported = actionButton("Importar arquivo GGUF do aparelho", this::openModelPicker, surface2);
         page.addView(imported);
@@ -317,19 +361,31 @@ public class MainActivity extends Activity {
         for (ModelCatalog.Model model : ModelCatalog.all()) {
             File file = ModelCatalog.localFile(this, model);
             boolean downloading = !file.exists() && downloadInProgress(model);
+            boolean active = file.isFile() && file.getAbsolutePath().equals(selectedPath);
+
             String status = file.exists()
                     ? "Baixado · " + formatBytes(file.length())
                     : downloading ? "Download em andamento · veja as notificações do Android"
                     : (model.recommended ? "Recomendado para começar" : "Modelo maior · pode ficar lento");
+
             LinearLayout modelCard = new LinearLayout(this);
             modelCard.setOrientation(LinearLayout.VERTICAL);
             modelCard.setPadding(dp(15), dp(14), dp(15), dp(14));
             modelCard.setBackground(round(surface, 17));
             modelCard.addView(text(model.title, 15, primaryText, true));
-            TextView detail = text(model.sizeLabel + "\n" + model.description + "\n" + status,
+            TextView detail = text(model.sizeLabel + "\\n" + model.description + "\\n" + status,
                     12, secondaryText, false);
             detail.setPadding(0, dp(7), 0, dp(10));
             modelCard.addView(detail);
+
+            if (file.exists()) {
+                TextView use = actionButton(active ? "Modelo selecionado" : "Usar este modelo offline",
+                        () -> selectLocalModel(file, model.title), active ? surface2 : accent);
+                use.setEnabled(!active);
+                modelCard.addView(use);
+                modelCard.addView(gap(7));
+            }
+
             String buttonText = file.exists() ? "Baixado no aparelho"
                     : downloading ? "Download em andamento" : "Baixar modelo";
             TextView download = actionButton(buttonText,
@@ -340,9 +396,8 @@ public class MainActivity extends Activity {
             page.addView(gap(10));
         }
 
-        page.addView(card("ARQUIVOS",
-                "Os downloads ficam em Android/data/com.mikael.offlineai.debug/files/Download/models. " +
-                "O Android pode ocultar essa pasta em alguns gerenciadores de arquivos."));
+        page.addView(card("IMPORTAR E ARMAZENAR",
+                "Os modelos ficam na pasta privada do aplicativo. É necessário ter espaço livre suficiente. No Galaxy A12, comece pelo Qwen2.5-Coder 0.5B Q4_K_M; modelos maiores podem deixar o aparelho lento ou provocar encerramento por falta de memória."));
         return page;
     }
 
@@ -495,23 +550,43 @@ public class MainActivity extends Activity {
 
     private void sendMessage() {
         if (sending) return;
-        if (!networkAllowed()) {
-            Toast.makeText(this, "Ative a internet na aba Ajustes.", Toast.LENGTH_LONG).show();
-            return;
-        }
         String text = chatInput == null ? "" : chatInput.getText().toString().trim();
         if (text.isEmpty() && attachments.isEmpty()) {
-            Toast.makeText(this, "Digite uma mensagem ou anexe uma foto/arquivo.", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Digite uma mensagem ou anexe um arquivo.", Toast.LENGTH_SHORT).show();
             return;
         }
-        String providerId = settings.getString(KEY_PROVIDER, "openai");
-        String apiKey = getSecret("api_" + providerId);
-        String baseUrl = settings.getString(KEY_BASE_URL, "");
-        String model = settings.getString(KEY_MODEL_ID, "");
-        if (apiKey.isEmpty() || baseUrl.isEmpty() || model.isEmpty()) {
-            Toast.makeText(this, "Configure provedor, API key e ID do modelo em Ajustes.", Toast.LENGTH_LONG).show();
-            showTab(3, true);
-            return;
+
+        final boolean useLocal = settings.getBoolean(KEY_LOCAL_ENABLED, false);
+        final String localModelPath = settings.getString(KEY_LOCAL_MODEL_PATH, "");
+        final String providerId = settings.getString(KEY_PROVIDER, "openai");
+        final String apiKey = getSecret("api_" + providerId);
+        final String baseUrl = settings.getString(KEY_BASE_URL, "");
+        final String apiModel = settings.getString(KEY_MODEL_ID, "");
+
+        if (useLocal) {
+            if (localModelPath.isEmpty() || !new File(localModelPath).isFile()) {
+                Toast.makeText(this, "Selecione um modelo GGUF válido na aba Modelos.", Toast.LENGTH_LONG).show();
+                showTab(1, true);
+                return;
+            }
+            for (Attachment attachment : attachments) {
+                if (isImage(attachment)) {
+                    Toast.makeText(this,
+                            "Este motor offline é somente texto. Mude para API para enviar fotos.",
+                            Toast.LENGTH_LONG).show();
+                    return;
+                }
+            }
+        } else {
+            if (!networkAllowed()) {
+                Toast.makeText(this, "Ative a internet em Ajustes para usar a API.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            if (apiKey.isEmpty() || baseUrl.isEmpty() || apiModel.isEmpty()) {
+                Toast.makeText(this, "Configure provedor, API key e ID do modelo em Ajustes.", Toast.LENGTH_LONG).show();
+                showTab(3, true);
+                return;
+            }
         }
 
         final List<Attachment> sentAttachments = new ArrayList<>(attachments);
@@ -520,23 +595,31 @@ public class MainActivity extends Activity {
         sending = true;
         showTab(0, false);
         if (chatInput != null) chatInput.setText("");
-        if (attachmentLabel != null) attachmentLabel.setText("Preparando anexos...");
 
         io.execute(() -> {
             try {
-                BuiltMessage built = buildUserMessage(text, sentAttachments);
-                JSONArray messages = new JSONArray();
-                messages.put(new JSONObject()
-                        .put("role", "system")
-                        .put("content", "Você é um assistente útil, claro e especializado em programação. Explique soluções e indique limitações quando necessário."));
-                int start = Math.max(0, history.size() - 12);
-                for (int i = start; i < history.size(); i++) messages.put(history.get(i));
-                messages.put(built.requestMessage);
+                String answer;
+                String savedUserText;
+                if (useLocal) {
+                    String localPrompt = buildLocalPrompt(text, sentAttachments);
+                    savedUserText = text.isEmpty() ? "Arquivos de texto anexados" : text;
+                    answer = LocalLlama.generate(localModelPath, localPrompt);
+                } else {
+                    BuiltMessage built = buildUserMessage(text, sentAttachments);
+                    JSONArray messages = new JSONArray();
+                    messages.put(new JSONObject()
+                            .put("role", "system")
+                            .put("content", "Você é um assistente útil, claro e especializado em programação. Explique soluções e indique limitações quando necessário."));
+                    int start = Math.max(0, history.size() - 12);
+                    for (int i = start; i < history.size(); i++) messages.put(history.get(i));
+                    messages.put(built.requestMessage);
+                    answer = ApiClient.chat(baseUrl, apiKey, apiModel, messages);
+                    savedUserText = built.historyText;
+                }
 
-                String answer = ApiClient.chat(baseUrl, apiKey, model, messages);
                 JSONObject savedUser = new JSONObject()
                         .put("role", "user")
-                        .put("content", built.historyText);
+                        .put("content", savedUserText);
                 JSONObject savedAssistant = new JSONObject()
                         .put("role", "assistant")
                         .put("content", answer);
@@ -551,11 +634,64 @@ public class MainActivity extends Activity {
                     attachments.addAll(sentAttachments);
                     chatDraft = text;
                     sending = false;
-                    history.add(safeMessage("assistant", "Não foi possível enviar: " + error.getMessage()));
+                    history.add(safeMessage("assistant",
+                            "Não foi possível concluir a solicitação: " + error.getMessage()));
                     if (selectedTab == 0) showTab(0, false);
                 });
             }
         });
+    }
+
+    private String buildLocalPrompt(String userText, List<Attachment> selected) throws Exception {
+        StringBuilder current = new StringBuilder(userText);
+        for (Attachment attachment : selected) {
+            if (isImage(attachment)) {
+                throw new Exception("Imagens ainda não são suportadas pelo modelo GGUF de texto.");
+            }
+            if (!isTextFile(attachment.name)) {
+                throw new Exception("Formato não suportado no modo local: " + attachment.name
+                        + ". Use arquivos TXT, MD, JSON, Java, Kotlin, Python ou outros formatos textuais.");
+            }
+            String contents = new String(
+                    readBytes(attachment.uri, MAX_TEXT_BYTES), StandardCharsets.UTF_8);
+            current.append("\\n\\n--- Arquivo: ").append(attachment.name)
+                    .append(" ---\\n").append(contents)
+                    .append("\\n--- Fim do arquivo ---");
+        }
+
+        if (current.toString().trim().isEmpty()) {
+            current.append("Analise o conteúdo dos arquivos anexados.");
+        }
+
+        StringBuilder prompt = new StringBuilder();
+        int start = Math.max(0, history.size() - 6);
+        for (int i = start; i < history.size(); i++) {
+            JSONObject item = history.get(i);
+            String role = item.optString("role", "user");
+            String label = "assistant".equals(role) ? "Assistente" : "Usuário";
+            String value = item.optString("content", "");
+            if (value.length() > 2500) value = value.substring(value.length() - 2500);
+            prompt.append(label).append(": ").append(value).append("\\n");
+        }
+        prompt.append("Usuário: ").append(current).append("\\nAssistente:");
+        if (prompt.length() > 18000) {
+            throw new Exception("O contexto ficou muito grande. Remova arquivos grandes ou reduza o histórico.");
+        }
+        return prompt.toString();
+    }
+
+    private void selectLocalModel(File modelFile, String displayName) {
+        if (modelFile == null || !modelFile.isFile() || modelFile.length() <= 0) {
+            Toast.makeText(this, "O arquivo do modelo ainda não está disponível ou está vazio.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        settings.edit()
+                .putString(KEY_LOCAL_MODEL_PATH, modelFile.getAbsolutePath())
+                .putString(KEY_LOCAL_MODEL_NAME, displayName)
+                .putBoolean(KEY_LOCAL_ENABLED, true)
+                .apply();
+        Toast.makeText(this, "Modelo selecionado para uso offline.", Toast.LENGTH_SHORT).show();
+        showTab(0, true);
     }
 
     private static final class BuiltMessage {
@@ -693,9 +829,13 @@ public class MainActivity extends Activity {
                 try {
                     File imported = ModelCatalog.importModel(this, uri, name);
                     runOnUiThread(() -> {
-                        Toast.makeText(this, "Modelo importado: " + imported.getName()
-                                + ". O motor local ainda precisa ser integrado.", Toast.LENGTH_LONG).show();
-                        if (selectedTab == 1) showTab(1, false);
+                        settings.edit()
+                                .putString(KEY_LOCAL_MODEL_PATH, imported.getAbsolutePath())
+                                .putString(KEY_LOCAL_MODEL_NAME, imported.getName())
+                                .putBoolean(KEY_LOCAL_ENABLED, true)
+                                .apply();
+                        Toast.makeText(this, "Modelo importado e selecionado para uso offline.", Toast.LENGTH_LONG).show();
+                        showTab(0, true);
                     });
                 } catch (Exception error) {
                     runOnUiThread(() -> Toast.makeText(this,
