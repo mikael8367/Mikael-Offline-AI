@@ -33,7 +33,6 @@ public final class ApiClient {
             JSONObject body = new JSONObject();
             body.put("model", model);
             body.put("messages", messages);
-            body.put("temperature", 0.5);
             byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
             connection.setFixedLengthStreamingMode(payload.length);
             try (OutputStream output = connection.getOutputStream()) {
