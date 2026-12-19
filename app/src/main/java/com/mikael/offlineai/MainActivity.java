@@ -255,7 +255,7 @@ public class MainActivity extends Activity {
         page.addView(gap(7));
 
         Switch webSearchSwitch = new Switch(this);
-        webSearchSwitch.setText("Pesquisar na internet para esta mensagem");
+        webSearchSwitch.setText("Pesquisar na internet antes de responder");
         webSearchSwitch.setTextColor(primaryText);
         webSearchSwitch.setTextSize(13);
         webSearchSwitch.setChecked(settings.getBoolean(KEY_WEB_SEARCH_ENABLED, false));
