@@ -1,6 +1,10 @@
 package com.mikael.offlineai;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.DownloadManager;
+import android.content.ClipData;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.database.Cursor;
@@ -13,18 +17,43 @@ import android.provider.OpenableColumns;
 import android.view.Gravity;
 import android.view.View;
 import android.view.animation.DecelerateInterpolator;
+import android.view.inputmethod.EditorInfo;
+import android.widget.ArrayAdapter;
+import android.widget.Button;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Spinner;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.InputStream;
+import java.net.URLConnection;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
 public class MainActivity extends Activity {
-    private static final int REQUEST_MODEL = 4102;
-    private static final String PREFS = "offline_ai";
-    private static final String KEY_MODEL_URI = "model_uri";
-    private static final String KEY_MODEL_NAME = "model_name";
+    private static final int PICK_CHAT_FILES = 5101;
+    private static final int PICK_MODEL_FILE = 5102;
+    private static final String PREFS = "offline_ai_settings";
+    private static final String KEY_PROVIDER = "provider_id";
+    private static final String KEY_BASE_URL = "api_base_url";
+    private static final String KEY_MODEL_ID = "api_model_id";
+    private static final String KEY_INTERNET = "internet_enabled";
+    private static final int MAX_ATTACHMENTS = 5;
+    private static final int MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+    private static final int MAX_TEXT_BYTES = 300 * 1024;
 
     private final int background = Color.rgb(16, 19, 27);
     private final int surface = Color.rgb(27, 32, 44);
@@ -33,16 +62,58 @@ public class MainActivity extends Activity {
     private final int primaryText = Color.rgb(241, 243, 250);
     private final int secondaryText = Color.rgb(166, 174, 194);
 
+    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private final List<Attachment> attachments = new ArrayList<>();
+    private final List<JSONObject> history = new ArrayList<>();
+
+    private SharedPreferences settings;
+    private SecretStore secretStore;
     private FrameLayout content;
     private TextView[] tabViews;
+    private int selectedTab = 0;
+    private boolean sending = false;
+
+    private EditText chatInput;
+    private TextView attachmentLabel;
+    private TextView chatStatus;
+    private EditText providerBaseUrl;
+    private EditText providerModel;
+    private EditText providerApiKey;
+    private Spinner providerSpinner;
+    private EditText githubToken;
+    private TextView githubStatus;
+
+    private static final class Attachment {
+        final Uri uri;
+        final String name;
+        final String mimeType;
+        Attachment(Uri uri, String name, String mimeType) {
+            this.uri = uri;
+            this.name = name;
+            this.mimeType = mimeType;
+        }
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        settings = getSharedPreferences(PREFS, MODE_PRIVATE);
+        try {
+            secretStore = new SecretStore(this);
+        } catch (Exception error) {
+            secretStore = null;
+        }
         getWindow().setStatusBarColor(background);
         getWindow().setNavigationBarColor(background);
+        getWindow().getDecorView().setSystemUiVisibility(0);
         buildShell();
         showTab(0, false);
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        io.shutdown();
     }
 
     private void buildShell() {
@@ -52,9 +123,9 @@ public class MainActivity extends Activity {
 
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.VERTICAL);
-        header.setPadding(dp(22), dp(22), dp(22), dp(14));
-        header.addView(text("Mikael Offline AI", 23, primaryText, true));
-        header.addView(text("Assistente local para programação", 13, secondaryText, false));
+        header.setPadding(dp(20), dp(18), dp(20), dp(12));
+        header.addView(text("Mikael Offline AI", 22, primaryText, true));
+        header.addView(text("Chat local e provedores de IA", 12, secondaryText, false));
         root.addView(header);
 
         content = new FrameLayout(this);
@@ -64,22 +135,22 @@ public class MainActivity extends Activity {
         LinearLayout navigation = new LinearLayout(this);
         navigation.setOrientation(LinearLayout.HORIZONTAL);
         navigation.setGravity(Gravity.CENTER);
-        navigation.setPadding(dp(10), dp(8), dp(10), dp(12));
+        navigation.setPadding(dp(5), dp(7), dp(5), dp(10));
         navigation.setBackgroundColor(Color.rgb(20, 24, 34));
 
-        String[] labels = {"⌂\nInício", "▣\nModelos", "⚙\nConfig."};
-        tabViews = new TextView[3];
+        String[] labels = {"Chat", "Modelos", "GitHub", "Ajustes"};
+        tabViews = new TextView[labels.length];
         for (int i = 0; i < labels.length; i++) {
             final int tab = i;
-            TextView item = text(labels[i], 12, secondaryText, true);
+            TextView item = text(labels[i], 11, secondaryText, true);
             item.setGravity(Gravity.CENTER);
-            item.setPadding(dp(8), dp(9), dp(8), dp(9));
-            item.setBackground(round(surface, 16));
+            item.setPadding(dp(4), dp(12), dp(4), dp(12));
+            item.setBackground(round(surface, 14));
             item.setClickable(true);
             item.setFocusable(true);
             item.setOnClickListener(v -> showTab(tab, true));
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(58), 1f);
-            params.setMargins(dp(5), 0, dp(5), 0);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(48), 1f);
+            params.setMargins(dp(3), 0, dp(3), 0);
             navigation.addView(item, params);
             tabViews[i] = item;
         }
@@ -88,32 +159,39 @@ public class MainActivity extends Activity {
     }
 
     private void showTab(int tab, boolean animate) {
+        selectedTab = tab;
         for (int i = 0; i < tabViews.length; i++) {
             boolean active = i == tab;
             tabViews[i].setTextColor(active ? primaryText : secondaryText);
-            tabViews[i].setBackground(round(active ? surface2 : Color.TRANSPARENT, 16));
+            tabViews[i].setBackground(round(active ? surface2 : Color.TRANSPARENT, 14));
             if (active && animate) {
-                tabViews[i].setScaleX(0.94f);
-                tabViews[i].setScaleY(0.94f);
+                tabViews[i].setScaleX(0.95f);
+                tabViews[i].setScaleY(0.95f);
                 tabViews[i].animate().scaleX(1f).scaleY(1f)
                         .setDuration(170).setInterpolator(new DecelerateInterpolator()).start();
             }
         }
 
-        View page = tab == 0 ? createHome() : tab == 1 ? createModels() : createSettings();
+        View page;
+        if (tab == 0) page = createChatPage();
+        else if (tab == 1) page = createModelsPage();
+        else if (tab == 2) page = createGitHubPage();
+        else page = createSettingsPage();
+
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setClipToPadding(false);
         scroll.setBackgroundColor(background);
         scroll.addView(page, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+
         if (animate && content.getChildCount() > 0) {
             View old = content.getChildAt(0);
-            old.animate().alpha(0f).setDuration(90).withEndAction(() -> {
+            old.animate().alpha(0f).setDuration(85).withEndAction(() -> {
                 content.removeAllViews();
                 scroll.setAlpha(0f);
                 content.addView(scroll);
-                scroll.animate().alpha(1f).setDuration(150).start();
+                scroll.animate().alpha(1f).setDuration(145).start();
             }).start();
         } else {
             content.removeAllViews();
@@ -122,73 +200,414 @@ public class MainActivity extends Activity {
         }
     }
 
-    private View createHome() {
+    private View createChatPage() {
         LinearLayout page = page();
-        page.addView(text("Seu espaço de programação", 20, primaryText, true));
-        page.addView(gap(10));
-        page.addView(card("STATUS DO PROJETO",
-                "A estrutura Android e a geração de APK estão configuradas. " +
-                "O motor de inferência local ainda precisa ser integrado e testado."));
-        page.addView(gap(12));
-        page.addView(card("MODO OFFLINE",
-                "O aplicativo não solicita permissão de internet. Depois da integração " +
-                "do motor e de um modelo compatível, a conversa poderá acontecer no próprio celular."));
-        page.addView(gap(12));
-        page.addView(card("PRÓXIMA ETAPA",
-                "Abra a aba Modelos para selecionar um arquivo GGUF. Nesta versão inicial, " +
-                "o arquivo é apenas selecionado e lembrado; ele ainda não é executado."));
-        TextView info = text("Compatibilidade-base: Android 8.0 ou superior. " +
-                "O desempenho real dependerá do motor e do tamanho do modelo.", 12, secondaryText, false);
-        info.setPadding(dp(3), dp(16), dp(3), 0);
-        page.addView(info);
-        return page;
-    }
-
-    private View createModels() {
-        LinearLayout page = page();
-        page.addView(text("Modelos locais", 20, primaryText, true));
+        page.addView(text("Conversa", 20, primaryText, true));
         page.addView(gap(8));
-        page.addView(text("Selecione um arquivo GGUF armazenado no aparelho.", 13, secondaryText, false));
-        page.addView(gap(16));
-
-        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
-        String name = prefs.getString(KEY_MODEL_NAME, "");
-        TextView current = text("", 14, primaryText, false);
-        current.setText(name.isEmpty() ? "Nenhum arquivo selecionado" :
-                name + "\n\nArquivo selecionado, mas ainda não executado por um motor de IA.");
-        page.addView(card("ARQUIVO SELECIONADO", current.getText().toString()));
-        page.addView(gap(14));
-        page.addView(actionButton("Selecionar modelo GGUF", this::openModelPicker));
+        String provider = ProviderCatalog.byId(settings.getString(KEY_PROVIDER, "openai")).title;
+        String model = settings.getString(KEY_MODEL_ID, "");
+        page.addView(card("IA SELECIONADA",
+                provider + (model.isEmpty() ? " · configure um modelo em Ajustes" : " · " + model)));
         page.addView(gap(10));
-        TextView remove = actionButton("Limpar seleção", () -> {
-            prefs.edit().remove(KEY_MODEL_URI).remove(KEY_MODEL_NAME).apply();
-            Toast.makeText(this, "Seleção removida.", Toast.LENGTH_SHORT).show();
-            showTab(1, false);
-        });
-        remove.setBackground(round(surface2, 14));
-        page.addView(remove);
-        page.addView(gap(14));
-        page.addView(card("IMPORTANTE",
-                "Escolher um modelo não significa que ele já está funcionando. " +
-                "A integração do mecanismo de inferência e os testes de memória ainda são necessários."));
+
+        LinearLayout messages = new LinearLayout(this);
+        messages.setOrientation(LinearLayout.VERTICAL);
+        if (history.isEmpty()) {
+            messages.addView(card("COMECE AQUI",
+                    "Configure uma API em Ajustes para conversar pela internet. " +
+                    "Na aba Modelos você pode baixar arquivos GGUF para uso local quando o motor offline estiver integrado."));
+        } else {
+            for (JSONObject item : history) {
+                String role = item.optString("role", "assistant");
+                String value = item.optString("content", "");
+                messages.addView(card(role.equals("user") ? "VOCÊ" : "IA", value));
+                messages.addView(gap(8));
+            }
+        }
+        ScrollView messageScroll = new ScrollView(this);
+        messageScroll.setFillViewport(false);
+        messageScroll.setBackground(round(surface, 16));
+        messageScroll.setPadding(dp(8), dp(8), dp(8), dp(8));
+        messageScroll.addView(messages);
+        LinearLayout.LayoutParams messageParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(270));
+        page.addView(messageScroll, messageParams);
+        page.addView(gap(10));
+
+        chatStatus = text(sending ? "Enviando..." : networkAllowed()
+                ? "Internet do aparelho habilitada para chamadas de API."
+                : "Internet desabilitada. Ative em Ajustes para usar APIs e baixar modelos.",
+                11, secondaryText, false);
+        page.addView(chatStatus);
+        page.addView(gap(8));
+
+        chatInput = new EditText(this);
+        chatInput.setTextColor(primaryText);
+        chatInput.setHintTextColor(secondaryText);
+        chatInput.setHint("Escreva uma mensagem...");
+        chatInput.setTextSize(15);
+        chatInput.setGravity(Gravity.TOP | Gravity.START);
+        chatInput.setMinLines(2);
+        chatInput.setMaxLines(5);
+        chatInput.setPadding(dp(14), dp(12), dp(14), dp(12));
+        chatInput.setBackground(round(surface2, 14));
+        chatInput.setImeOptions(EditorInfo.IME_ACTION_SEND);
+        page.addView(chatInput, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        attachmentLabel = text(attachmentSummary(), 11, secondaryText, false);
+        attachmentLabel.setPadding(dp(3), dp(7), dp(3), dp(4));
+        page.addView(attachmentLabel);
+
+        LinearLayout attachRow = new LinearLayout(this);
+        attachRow.setOrientation(LinearLayout.HORIZONTAL);
+        TextView photo = actionButton("＋ Foto", () -> pickChatFiles(true), surface2);
+        TextView file = actionButton("＋ Arquivo", () -> pickChatFiles(false), surface2);
+        attachRow.addView(photo, new LinearLayout.LayoutParams(0, dp(44), 1f));
+        attachRow.addView(file, new LinearLayout.LayoutParams(0, dp(44), 1f));
+        page.addView(attachRow);
+        page.addView(gap(8));
+        TextView send = actionButton(sending ? "Enviando..." : "Enviar mensagem", this::sendMessage, accent);
+        send.setEnabled(!sending);
+        page.addView(send);
+        page.addView(gap(12));
+        page.addView(card("ANEXOS",
+                "Fotos são enviadas como imagens quando o modelo escolhido oferece visão. " +
+                "Arquivos de texto e código são incluídos no contexto; formatos binários não são interpretados nesta versão."));
         return page;
     }
 
-    private View createSettings() {
+    private View createModelsPage() {
+        LinearLayout page = page();
+        page.addView(text("Modelos offline", 20, primaryText, true));
+        page.addView(gap(8));
+        page.addView(card("COMO FUNCIONA",
+                "Os arquivos GGUF são baixados diretamente para a pasta privada do aplicativo. " +
+                "Atenção: este build já baixa e guarda os modelos, mas ainda não contém o motor de inferência para executá-los."));
+        page.addView(gap(12));
+
+        TextView imported = actionButton("Importar arquivo GGUF do aparelho", this::openModelPicker, surface2);
+        page.addView(imported);
+        page.addView(gap(12));
+
+        for (ModelCatalog.Model model : ModelCatalog.all()) {
+            File file = ModelCatalog.localFile(this, model);
+            String status = file.exists()
+                    ? "Baixado · " + formatBytes(file.length())
+                    : (model.recommended ? "Recomendado para começar" : "Modelo maior · pode ficar lento");
+            LinearLayout modelCard = new LinearLayout(this);
+            modelCard.setOrientation(LinearLayout.VERTICAL);
+            modelCard.setPadding(dp(15), dp(14), dp(15), dp(14));
+            modelCard.setBackground(round(surface, 17));
+            modelCard.addView(text(model.title, 15, primaryText, true));
+            TextView detail = text(model.sizeLabel + "\n" + model.description + "\n" + status,
+                    12, secondaryText, false);
+            detail.setPadding(0, dp(7), 0, dp(10));
+            modelCard.addView(detail);
+            TextView download = actionButton(file.exists() ? "Baixado no aparelho" : "Baixar modelo",
+                    () -> downloadModel(model), file.exists() ? surface2 : accent);
+            download.setEnabled(!file.exists());
+            modelCard.addView(download);
+            page.addView(modelCard);
+            page.addView(gap(10));
+        }
+
+        page.addView(card("ARQUIVOS",
+                "Os downloads ficam em Android/data/com.mikael.offlineai.debug/files/Download/models. " +
+                "O Android pode ocultar essa pasta em alguns gerenciadores de arquivos."));
+        return page;
+    }
+
+    private View createGitHubPage() {
+        LinearLayout page = page();
+        page.addView(text("Conectar GitHub", 20, primaryText, true));
+        page.addView(gap(8));
+        page.addView(card("TOKEN PESSOAL",
+                "Cole um token fine-grained do GitHub. Ele fica criptografado no Android Keystore e é enviado somente para api.github.com. " +
+                "Nesta versão, a integração consulta sua conta e lista repositórios; não faz commits nem altera arquivos."));
+        page.addView(gap(10));
+
+        githubToken = new EditText(this);
+        githubToken.setTextColor(primaryText);
+        githubToken.setHintTextColor(secondaryText);
+        githubToken.setHint(hasSecret("github_token") ? "Token salvo. Digite para substituir." : "github_pat_...");
+        githubToken.setSingleLine(true);
+        githubToken.setInputType( android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        githubToken.setPadding(dp(13), dp(12), dp(13), dp(12));
+        githubToken.setBackground(round(surface2, 13));
+        page.addView(githubToken);
+        page.addView(gap(8));
+
+        TextView connect = actionButton("Salvar token e conectar", this::connectGitHub, accent);
+        page.addView(connect);
+        page.addView(gap(8));
+        TextView create = actionButton("Criar token no GitHub", () -> openExternal(
+                "https://github.com/settings/personal-access-tokens/new"), surface2);
+        page.addView(create);
+        page.addView(gap(8));
+        TextView clear = actionButton("Desconectar GitHub", () -> {
+            removeSecret("github_token");
+            githubToken.setText("");
+            if (githubStatus != null) githubStatus.setText("GitHub desconectado.");
+            Toast.makeText(this, "Token removido deste aplicativo.", Toast.LENGTH_SHORT).show();
+        }, surface2);
+        page.addView(clear);
+        page.addView(gap(12));
+
+        githubStatus = text("Ainda não conectado.", 13, secondaryText, false);
+        page.addView(card("STATUS E REPOSITÓRIOS", githubStatus.getText().toString()));
+        page.addView(gap(8));
+        page.addView(card("PERMISSÕES RECOMENDADAS",
+                "Use somente os repositórios necessários. Para apenas verificar a conta, o token fine-grained não precisa de permissões extras; para consultar metadados de repositórios privados, conceda somente Metadata: Read. " +
+                "Não habilite escrita se você só precisa consultar seus projetos."));
+        return page;
+    }
+
+    private View createSettingsPage() {
         LinearLayout page = page();
         page.addView(text("Configurações", 20, primaryText, true));
-        page.addView(gap(12));
-        page.addView(card("CONEXÃO",
-                "Projeto planejado para funcionar offline. Nenhuma chave de API é necessária nesta base."));
-        page.addView(gap(10));
-        page.addView(card("VERSÃO", "Mikael Offline AI 0.1.0\nBuild inicial de depuração."));
-        page.addView(gap(10));
-        page.addView(card("SOBRE O APK",
-                "O GitHub Actions compila o APK e disponibiliza o arquivo na seção de artefatos da execução."));
+        page.addView(gap(8));
+        Switch internetSwitch = new Switch(this);
+        internetSwitch.setText("Permitir internet para APIs e downloads");
+        internetSwitch.setTextColor(primaryText);
+        internetSwitch.setTextSize(14);
+        internetSwitch.setChecked(networkAllowed());
+        internetSwitch.setOnCheckedChangeListener((button, checked) -> {
+            settings.edit().putBoolean(KEY_INTERNET, checked).apply();
+            Toast.makeText(this, checked
+                    ? "Internet habilitada para APIs e downloads."
+                    : "Internet desabilitada para APIs e downloads.",
+                    Toast.LENGTH_SHORT).show();
+        });
+        LinearLayout switchCard = new LinearLayout(this);
+        switchCard.setPadding(dp(15), dp(12), dp(15), dp(12));
+        switchCard.setBackground(round(surface, 15));
+        switchCard.addView(internetSwitch);
+        page.addView(switchCard);
         page.addView(gap(10));
         page.addView(card("PRIVACIDADE",
-                "Esta base não envia mensagens nem arquivos para servidores. O seletor de documentos usa o acesso concedido pelo Android."));
+                "As chamadas de IA e do GitHub saem diretamente do celular pela conexão do usuário, sem um servidor intermediário deste projeto. " +
+                "Quando você envia uma mensagem ou imagem para uma API, o provedor escolhido recebe esse conteúdo."));
+        page.addView(gap(14));
+        page.addView(text("Provedor de IA", 15, primaryText, true));
+
+        List<ProviderCatalog.Provider> providers = ProviderCatalog.all();
+        ArrayAdapter<ProviderCatalog.Provider> adapter = new ArrayAdapter<>(
+                this, android.R.layout.simple_spinner_item, providers);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        providerSpinner = new Spinner(this);
+        providerSpinner.setAdapter(adapter);
+        providerSpinner.setSelection(ProviderCatalog.indexOf(settings.getString(KEY_PROVIDER, "openai")));
+        page.addView(providerSpinner);
+        page.addView(gap(8));
+
+        providerBaseUrl = editField("URL base HTTPS", settings.getString(KEY_BASE_URL,
+                ProviderCatalog.byId("openai").baseUrl), false);
+        page.addView(providerBaseUrl);
+        page.addView(gap(8));
+        providerModel = editField("ID exato do modelo", settings.getString(KEY_MODEL_ID, ""), false);
+        page.addView(providerModel);
+        page.addView(gap(8));
+        providerApiKey = editField("", "", true);
+        providerApiKey.setHint(hasSecret("api_" + selectedProviderId())
+                ? "Chave salva. Digite para substituir." : "API key do provedor");
+        page.addView(providerApiKey);
+        page.addView(gap(8));
+
+        providerSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            private boolean first = true;
+            @Override public void onItemSelected(android.widget.AdapterView<?> parent, View view,
+                                                 int position, long id) {
+                ProviderCatalog.Provider selected = providers.get(position);
+                if (first) {
+                    first = false;
+                    return;
+                }
+                providerBaseUrl.setText(selected.baseUrl);
+                providerModel.setText("");
+                providerApiKey.setText("");
+                providerApiKey.setHint("API key do provedor");
+            }
+            @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
+        });
+
+        TextView save = actionButton("Salvar configuração da IA", this::saveApiSettings, accent);
+        page.addView(save);
+        page.addView(gap(8));
+        TextView models = actionButton("Testar API e carregar modelos", this::discoverModels, surface2);
+        page.addView(models);
+        page.addView(gap(10));
+        page.addView(card("PROVEDORES DISPONÍVEIS",
+                "OpenAI · OpenRouter · Groq · DeepSeek · Together AI · Mistral AI · Cerebras · Fireworks AI · servidor personalizado. " +
+                "Os provedores desta lista usam a rota compatível /chat/completions. Nem todos os modelos aceitam imagens."));
+        page.addView(gap(10));
+        page.addView(card("MODELOS LOCAIS",
+                "O catálogo inicial usa arquivos GGUF hospedados no Hugging Face. Baixar um arquivo não significa que ele já pode ser executado: o runtime local ainda precisa ser integrado."));
+        page.addView(gap(10));
+        page.addView(card("CHAVES E TOKENS",
+                "As chaves de API e o token GitHub são protegidos com criptografia AES-GCM por uma chave do Android Keystore. Deixe o campo vazio para manter a chave já salva."));
         return page;
+    }
+
+    private void sendMessage() {
+        if (sending) return;
+        if (!networkAllowed()) {
+            Toast.makeText(this, "Ative a internet na aba Ajustes.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        String text = chatInput == null ? "" : chatInput.getText().toString().trim();
+        if (text.isEmpty() && attachments.isEmpty()) {
+            Toast.makeText(this, "Digite uma mensagem ou anexe uma foto/arquivo.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String providerId = selectedProviderId();
+        String apiKey = getSecret("api_" + providerId);
+        String baseUrl = providerBaseUrl == null
+                ? settings.getString(KEY_BASE_URL, "") : providerBaseUrl.getText().toString().trim();
+        String model = providerModel == null
+                ? settings.getString(KEY_MODEL_ID, "") : providerModel.getText().toString().trim();
+        if (apiKey.isEmpty() || baseUrl.isEmpty() || model.isEmpty()) {
+            Toast.makeText(this, "Configure provedor, API key e ID do modelo em Ajustes.", Toast.LENGTH_LONG).show();
+            showTab(3, true);
+            return;
+        }
+
+        final List<Attachment> sentAttachments = new ArrayList<>(attachments);
+        attachments.clear();
+        sending = true;
+        showTab(0, false);
+        if (chatInput != null) chatInput.setText("");
+        if (attachmentLabel != null) attachmentLabel.setText("Preparando anexos...");
+
+        io.execute(() -> {
+            try {
+                BuiltMessage built = buildUserMessage(text, sentAttachments);
+                JSONArray messages = new JSONArray();
+                messages.put(new JSONObject()
+                        .put("role", "system")
+                        .put("content", "Você é um assistente útil, claro e especializado em programação. Explique soluções e indique limitações quando necessário."));
+                int start = Math.max(0, history.size() - 12);
+                for (int i = start; i < history.size(); i++) messages.put(history.get(i));
+                messages.put(built.requestMessage);
+
+                String answer = ApiClient.chat(baseUrl, apiKey, model, messages);
+                JSONObject savedUser = new JSONObject()
+                        .put("role", "user")
+                        .put("content", built.historyText);
+                JSONObject savedAssistant = new JSONObject()
+                        .put("role", "assistant")
+                        .put("content", answer);
+                runOnUiThread(() -> {
+                    history.add(savedUser);
+                    history.add(savedAssistant);
+                    sending = false;
+                    showTab(0, false);
+                });
+            } catch (Exception error) {
+                runOnUiThread(() -> {
+                    sending = false;
+                    history.add(safeMessage("assistant", "Não foi possível enviar: " + error.getMessage()));
+                    showTab(0, false);
+                });
+            }
+        });
+    }
+
+    private static final class BuiltMessage {
+        final JSONObject requestMessage;
+        final String historyText;
+        BuiltMessage(JSONObject requestMessage, String historyText) {
+            this.requestMessage = requestMessage;
+            this.historyText = historyText;
+        }
+    }
+
+    private BuiltMessage buildUserMessage(String prompt, List<Attachment> selected) throws Exception {
+        StringBuilder text = new StringBuilder(prompt);
+        JSONArray parts = new JSONArray();
+        int images = 0;
+
+        for (Attachment attachment : selected) {
+            if (isImage(attachment)) {
+                if (++images > 2) throw new Exception("Anexe no máximo duas imagens por mensagem.");
+                byte[] bytes = readBytes(attachment.uri, MAX_IMAGE_BYTES);
+                String mime = attachment.mimeType == null ? "image/jpeg" : attachment.mimeType;
+                String dataUrl = "data:" + mime + ";base64,"
+                        + android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP);
+                JSONObject imageUrl = new JSONObject().put("url", dataUrl);
+                parts.put(new JSONObject().put("type", "image_url").put("image_url", imageUrl));
+                text.append("\n[Imagem anexada: ").append(attachment.name).append("]");
+            } else if (isTextFile(attachment.name)) {
+                String fileText = new String(readBytes(attachment.uri, MAX_TEXT_BYTES), StandardCharsets.UTF_8);
+                text.append("\n\n--- Arquivo: ").append(attachment.name)
+                        .append(" ---\n").append(fileText).append("\n--- Fim do arquivo ---");
+            } else {
+                throw new Exception("Formato não suportado: " + attachment.name
+                        + ". Use fotos ou arquivos de texto/código (TXT, MD, JSON, Java, Kotlin, Python etc.).");
+            }
+        }
+
+        if (text.length() == 0) text.append("Analise a imagem anexada.");
+        Object messageContent;
+        if (images == 0) {
+            messageContent = text.toString();
+        } else {
+            JSONArray content = new JSONArray();
+            content.put(new JSONObject().put("type", "text").put("text", text.toString()));
+            for (int i = 0; i < parts.length(); i++) content.put(parts.get(i));
+            messageContent = content;
+        }
+
+        JSONObject requestMessage = new JSONObject()
+                .put("role", "user").put("content", messageContent);
+        return new BuiltMessage(requestMessage, text.toString());
+    }
+
+    private byte[] readBytes(Uri uri, int maxBytes) throws Exception {
+        try (InputStream input = getContentResolver().openInputStream(uri);
+             ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            if (input == null) throw new Exception("Não foi possível ler o anexo.");
+            byte[] buffer = new byte[8192];
+            int count, total = 0;
+            while ((count = input.read(buffer)) != -1) {
+                total += count;
+                if (total > maxBytes) {
+                    throw new Exception("O anexo excede o limite de "
+                            + (maxBytes / 1024 / 1024) + " MB.");
+                }
+                output.write(buffer, 0, count);
+            }
+            return output.toByteArray();
+        }
+    }
+
+    private boolean isImage(Attachment attachment) {
+        return attachment.mimeType != null && attachment.mimeType.startsWith("image/");
+    }
+
+    private boolean isTextFile(String name) {
+        String lower = name == null ? "" : name.toLowerCase(java.util.Locale.ROOT);
+        String[] extensions = {".txt", ".md", ".markdown", ".json", ".xml", ".html", ".css",
+                ".js", ".ts", ".java", ".kt", ".kts", ".py", ".c", ".cpp", ".h", ".hpp",
+                ".sh", ".log", ".yaml", ".yml", ".gradle", ".properties", ".sql", ".csv",
+                ".toml", ".ini", ".rs", ".go", ".dart"};
+        for (String ext : extensions) if (lower.endsWith(ext)) return true;
+        return false;
+    }
+
+    private void pickChatFiles(boolean imagesOnly) {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType(imagesOnly ? "image/*" : "*/*");
+        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        try {
+            startActivityForResult(intent, PICK_CHAT_FILES);
+        } catch (Exception error) {
+            Toast.makeText(this, "Não foi possível abrir os arquivos.", Toast.LENGTH_LONG).show();
+        }
     }
 
     private void openModelPicker() {
@@ -197,10 +616,11 @@ public class MainActivity extends Activity {
         intent.setType("*/*");
         intent.putExtra(Intent.EXTRA_MIME_TYPES,
                 new String[]{"application/octet-stream", "application/x-gguf"});
-        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         try {
-            startActivityForResult(intent, REQUEST_MODEL);
-        } catch (Exception exception) {
+            startActivityForResult(intent, PICK_MODEL_FILE);
+        } catch (Exception error) {
             Toast.makeText(this, "Não foi possível abrir o seletor de arquivos.", Toast.LENGTH_LONG).show();
         }
     }
@@ -208,32 +628,50 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQUEST_MODEL || resultCode != RESULT_OK || data == null || data.getData() == null) {
-            return;
-        }
-
-        Uri uri = data.getData();
-        String fileName = queryDisplayName(uri);
-        if (!ModelFileValidator.hasGgufExtension(fileName)) {
-            Toast.makeText(this, "Selecione um arquivo com extensão .gguf.", Toast.LENGTH_LONG).show();
-            return;
-        }
-
-        try {
-            int readPermission = data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION;
-            if (readPermission != 0) {
-                getContentResolver().takePersistableUriPermission(uri, readPermission);
+        if (resultCode != RESULT_OK || data == null) return;
+        if (requestCode == PICK_MODEL_FILE) {
+            Uri uri = data.getData();
+            if (uri == null) return;
+            String name = queryDisplayName(uri);
+            if (!ModelFileValidator.hasGgufExtension(name)) {
+                Toast.makeText(this, "Selecione um arquivo com extensão .gguf.", Toast.LENGTH_LONG).show();
+                return;
             }
-        } catch (SecurityException | IllegalArgumentException ignored) {
-            // Alguns provedores não oferecem permissão persistente.
+            takePersistablePermission(uri, data.getFlags());
+            Toast.makeText(this, "Arquivo selecionado: " + name
+                    + ". O motor local ainda não está integrado.", Toast.LENGTH_LONG).show();
+            return;
         }
+        if (requestCode == PICK_CHAT_FILES) {
+            if (data.getClipData() != null) {
+                ClipData clip = data.getClipData();
+                for (int i = 0; i < clip.getItemCount() && attachments.size() < MAX_ATTACHMENTS; i++) {
+                    Uri uri = clip.getItemAt(i).getUri();
+                    addAttachment(uri, data.getFlags());
+                }
+            } else if (data.getData() != null) {
+                addAttachment(data.getData(), data.getFlags());
+            }
+            if (selectedTab == 0) showTab(0, false);
+        }
+    }
 
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                .putString(KEY_MODEL_URI, uri.toString())
-                .putString(KEY_MODEL_NAME, fileName)
-                .apply();
-        Toast.makeText(this, "Arquivo selecionado. O motor local ainda não está integrado.", Toast.LENGTH_LONG).show();
-        showTab(1, false);
+    private void addAttachment(Uri uri, int flags) {
+        if (uri == null || attachments.size() >= MAX_ATTACHMENTS) return;
+        for (Attachment existing : attachments) if (existing.uri.equals(uri)) return;
+        takePersistablePermission(uri, flags);
+        String name = queryDisplayName(uri);
+        String mime = getContentResolver().getType(uri);
+        attachments.add(new Attachment(uri, name, mime));
+    }
+
+    private void takePersistablePermission(Uri uri, int flags) {
+        try {
+            int read = flags & Intent.FLAG_GRANT_READ_URI_PERMISSION;
+            if (read != 0) getContentResolver().takePersistableUriPermission(uri, read);
+        } catch (SecurityException | IllegalArgumentException ignored) {
+            // Alguns provedores de arquivos concedem somente permissão temporária.
+        }
     }
 
     private String queryDisplayName(Uri uri) {
@@ -245,39 +683,246 @@ public class MainActivity extends Activity {
                 if (index >= 0) return cursor.getString(index);
             }
         } catch (Exception ignored) {
-            // Usa o nome padrão quando o provedor não informa o nome.
+            // Usa o último segmento do URI como alternativa.
         } finally {
             if (cursor != null) cursor.close();
         }
         String last = uri.getLastPathSegment();
-        return last == null ? "modelo.gguf" : last;
+        return last == null ? "arquivo" : last;
+    }
+
+    private String attachmentSummary() {
+        if (attachments.isEmpty()) return "Nenhum anexo selecionado.";
+        StringBuilder value = new StringBuilder("Anexos: ");
+        for (int i = 0; i < attachments.size(); i++) {
+            if (i > 0) value.append(", ");
+            value.append(attachments.get(i).name);
+        }
+        return value.toString();
+    }
+
+    private void downloadModel(ModelCatalog.Model model) {
+        if (!networkAllowed()) {
+            Toast.makeText(this, "Ative a internet em Ajustes para baixar modelos.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        try {
+            long id = ModelCatalog.download(this, model);
+            Toast.makeText(this, "Download iniciado. O Android mostrará o progresso nas notificações.",
+                    Toast.LENGTH_LONG).show();
+        } catch (Exception error) {
+            Toast.makeText(this, "Não foi possível iniciar o download: " + error.getMessage(),
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void saveApiSettings() {
+        ProviderCatalog.Provider provider = (ProviderCatalog.Provider) providerSpinner.getSelectedItem();
+        String base = providerBaseUrl.getText().toString().trim();
+        String model = providerModel.getText().toString().trim();
+        String key = providerApiKey.getText().toString().trim();
+        if (base.isEmpty() || !base.startsWith("https://")) {
+            Toast.makeText(this, "Informe uma URL base HTTPS válida.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        settings.edit()
+                .putString(KEY_PROVIDER, provider.id)
+                .putString(KEY_BASE_URL, base.replaceAll("/+$", ""))
+                .putString(KEY_MODEL_ID, model)
+                .apply();
+        if (!key.isEmpty()) {
+            putSecret("api_" + provider.id, key);
+            providerApiKey.setText("");
+            providerApiKey.setHint("Chave salva. Digite para substituir.");
+        }
+        Toast.makeText(this, "Configuração da IA salva.", Toast.LENGTH_SHORT).show();
+    }
+
+    private void discoverModels() {
+        saveApiSettings();
+        String providerId = selectedProviderId();
+        String base = providerBaseUrl.getText().toString().trim();
+        String key = providerApiKey.getText().toString().trim();
+        if (key.isEmpty()) key = getSecret("api_" + providerId);
+        if (key.isEmpty() || base.isEmpty()) {
+            Toast.makeText(this, "Informe e salve a API key e a URL base.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        final String apiKey = key;
+        runAsync(() -> {
+            JSONArray models = ApiClient.listModels(base, apiKey);
+            ArrayList<String> ids = new ArrayList<>();
+            for (int i = 0; i < models.length() && ids.size() < 60; i++) {
+                JSONObject item = models.optJSONObject(i);
+                if (item != null && !item.optString("id").isEmpty()) ids.add(item.optString("id"));
+            }
+            if (ids.isEmpty()) throw new Exception("A API respondeu, mas não retornou uma lista de modelos.");
+            runOnUiThread(() -> {
+                String[] options = ids.toArray(new String[0]);
+                new AlertDialog.Builder(this)
+                        .setTitle("Modelos disponíveis")
+                        .setItems(options, (dialog, which) -> {
+                            providerModel.setText(options[which]);
+                            settings.edit().putString(KEY_MODEL_ID, options[which]).apply();
+                            Toast.makeText(this, "Modelo selecionado.", Toast.LENGTH_SHORT).show();
+                        })
+                        .setNegativeButton("Fechar", null)
+                        .show();
+            });
+            return "API conectada. " + ids.size() + " modelos encontrados.";
+        }, message -> Toast.makeText(this, message, Toast.LENGTH_LONG).show());
+    }
+
+    private void connectGitHub() {
+        String token = githubToken == null ? "" : githubToken.getText().toString().trim();
+        if (!token.isEmpty()) putSecret("github_token", token);
+        else token = getSecret("github_token");
+        if (token.isEmpty()) {
+            Toast.makeText(this, "Cole seu token GitHub primeiro.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        final String savedToken = token;
+        if (githubStatus != null) githubStatus.setText("Conectando...");
+        runAsync(() -> {
+            JSONObject user = GitHubClient.authenticatedUser(savedToken);
+            JSONArray repos = GitHubClient.repositories(savedToken);
+            StringBuilder summary = new StringBuilder("Conectado como @")
+                    .append(user.optString("login", "usuário"))
+                    .append("\n\nRepositórios recentes:\n");
+            if (repos == null || repos.length() == 0) {
+                summary.append("Nenhum repositório retornado.");
+            } else {
+                for (int i = 0; i < repos.length(); i++) {
+                    JSONObject repo = repos.optJSONObject(i);
+                    if (repo == null) continue;
+                    summary.append("• ").append(repo.optString("full_name"))
+                            .append(repo.optBoolean("private") ? " · privado" : " · público")
+                            .append('\n');
+                }
+            }
+            String result = summary.toString();
+            runOnUiThread(() -> {
+                if (githubStatus != null) githubStatus.setText(result);
+                Toast.makeText(this, "GitHub conectado.", Toast.LENGTH_SHORT).show();
+            });
+            return "GitHub conectado.";
+        }, message -> {
+            if (githubStatus != null) githubStatus.setText(message);
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+        });
+    }
+
+    private void runAsync(ThrowingSupplier<String> task, Consumer<String> success) {
+        io.execute(() -> {
+            try {
+                String result = task.get();
+                runOnUiThread(() -> success.accept(result));
+            } catch (Exception error) {
+                runOnUiThread(() -> success.accept("Erro: " + error.getMessage()));
+            }
+        });
+    }
+
+    private interface ThrowingSupplier<T> {
+        T get() throws Exception;
+    }
+
+    private JSONObject safeMessage(String role, String text) {
+        try {
+            return new JSONObject().put("role", role).put("content", text);
+        } catch (Exception ignored) {
+            return new JSONObject();
+        }
+    }
+
+    private void openExternal(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Exception error) {
+            Toast.makeText(this, "Não foi possível abrir o navegador.", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private boolean networkAllowed() {
+        return settings.getBoolean(KEY_INTERNET, false);
+    }
+
+    private String selectedProviderId() {
+        if (providerSpinner != null && providerSpinner.getSelectedItem() instanceof ProviderCatalog.Provider) {
+            return ((ProviderCatalog.Provider) providerSpinner.getSelectedItem()).id;
+        }
+        return settings.getString(KEY_PROVIDER, "openai");
+    }
+
+    private boolean hasSecret(String name) {
+        return !getSecret(name).isEmpty();
+    }
+
+    private String getSecret(String name) {
+        return secretStore == null ? "" : secretStore.get(name);
+    }
+
+    private void putSecret(String name, String value) {
+        if (secretStore == null) {
+            Toast.makeText(this, "O armazenamento seguro do Android não está disponível.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        try {
+            secretStore.put(name, value);
+        } catch (Exception error) {
+            Toast.makeText(this, "Não foi possível proteger a credencial no dispositivo.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void removeSecret(String name) {
+        if (secretStore != null) secretStore.remove(name);
+    }
+
+    private EditText editField(String hint, String value, boolean password) {
+        EditText edit = new EditText(this);
+        edit.setTextColor(primaryText);
+        edit.setHintTextColor(secondaryText);
+        edit.setHint(hint);
+        edit.setText(value);
+        edit.setSingleLine(!password);
+        edit.setTextSize(14);
+        edit.setPadding(dp(13), dp(11), dp(13), dp(11));
+        edit.setBackground(round(surface2, 13));
+        if (password) {
+            edit.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                    | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        } else {
+            edit.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                    | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        }
+        return edit;
     }
 
     private LinearLayout page() {
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setPadding(dp(20), dp(10), dp(20), dp(22));
+        layout.setPadding(dp(18), dp(8), dp(18), dp(22));
         return layout;
     }
 
     private View card(String heading, String body) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(16), dp(15), dp(16), dp(16));
-        box.setBackground(round(surface, 18));
-        TextView title = text(heading, 11, accent, true);
-        TextView message = text(body, 14, primaryText, false);
-        message.setPadding(0, dp(8), 0, 0);
+        box.setPadding(dp(15), dp(14), dp(15), dp(15));
+        box.setBackground(round(surface, 17));
+        TextView title = text(heading, 10, accent, true);
+        TextView message = text(body, 13, primaryText, false);
+        message.setPadding(0, dp(7), 0, 0);
         box.addView(title);
         box.addView(message);
         return box;
     }
 
-    private TextView actionButton(String label, Runnable action) {
-        TextView button = text(label, 14, primaryText, true);
+    private TextView actionButton(String label, Runnable action, int color) {
+        TextView button = text(label, 13, primaryText, true);
         button.setGravity(Gravity.CENTER);
-        button.setPadding(dp(14), dp(15), dp(14), dp(15));
-        button.setBackground(round(accent, 14));
+        button.setPadding(dp(12), dp(12), dp(12), dp(12));
+        button.setBackground(round(color, 13));
         button.setClickable(true);
         button.setFocusable(true);
         button.setOnClickListener(v -> {
@@ -309,6 +954,12 @@ public class MainActivity extends Activity {
         drawable.setColor(color);
         drawable.setCornerRadius(dp(radiusDp));
         return drawable;
+    }
+
+    private String formatBytes(long bytes) {
+        if (bytes >= 1024L * 1024L) return String.format(java.util.Locale.US, "%.1f MB", bytes / 1048576.0);
+        if (bytes >= 1024L) return String.format(java.util.Locale.US, "%.1f KB", bytes / 1024.0);
+        return bytes + " bytes";
     }
 
     private int dp(float value) {
