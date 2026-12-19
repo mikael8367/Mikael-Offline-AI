@@ -655,12 +655,14 @@ public class MainActivity extends Activity {
             try {
                 WebSearchClient.SearchResponse webSearch = null;
                 if (useWebSearch) {
-                    if (chatStatus != null) {
-                        runOnUiThread(() -> {
-                            if (chatStatus != null) chatStatus.setText("Pesquisando na internet pelo celular...");
-                        });
-                    }
-                    webSearch = WebSearchClient.search(text);
+                    runOnUiThread(() -> {
+                        if (chatStatus != null) {
+                            chatStatus.setText("Pesquisando na internet pelo celular...");
+                        }
+                    });
+                    webSearch = useLocal
+                            ? WebSearchClient.search(text, 3, 250)
+                            : WebSearchClient.search(text);
                 }
 
                 String answer;
