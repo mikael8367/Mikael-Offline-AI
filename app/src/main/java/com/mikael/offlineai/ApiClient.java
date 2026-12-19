@@ -66,6 +66,39 @@ public final class ApiClient {
         }
     }
 
+    /** Returns the assistant message, preserving OpenAI-compatible tool_calls when present. */
+    public static JSONObject chatMessage(String baseUrl, String apiKey, String model,
+                                         JSONArray messages, JSONArray tools) throws Exception {
+        HttpURLConnection connection = open(baseUrl + "/chat/completions", apiKey, "POST");
+        try {
+            connection.setDoOutput(true);
+            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            JSONObject body = new JSONObject();
+            body.put("model", model);
+            body.put("messages", messages);
+            if (tools != null && tools.length() > 0) {
+                body.put("tools", tools);
+                body.put("tool_choice", "auto");
+            }
+            byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
+            connection.setFixedLengthStreamingMode(payload.length);
+            try (OutputStream output = connection.getOutputStream()) {
+                output.write(payload);
+                output.flush();
+            }
+            JSONObject response = readJsonResponse(connection);
+            JSONArray choices = response.optJSONArray("choices");
+            if (choices == null || choices.length() == 0) {
+                throw new Exception("A API não retornou uma resposta no formato esperado.");
+            }
+            JSONObject message = choices.getJSONObject(0).optJSONObject("message");
+            if (message == null) throw new Exception("Resposta da API sem o campo message.");
+            return message;
+        } finally {
+            connection.disconnect();
+        }
+    }
+
     private static HttpURLConnection open(String address, String apiKey, String method)
             throws Exception {
         String clean = address == null ? "" : address.trim().replaceAll("/+$", "");
