@@ -1156,6 +1156,184 @@ public class MainActivity extends Activity {
         }, message -> Toast.makeText(this, message, Toast.LENGTH_LONG).show());
     }
 
+    private String selectedGitHubRepository() {
+        String value = githubRepositoryField == null
+                ? settings.getString(KEY_GITHUB_REPO, "")
+                : githubRepositoryField.getText().toString().trim();
+        if (githubRepositoryField != null) settings.edit().putString(KEY_GITHUB_REPO, value).apply();
+        if (!value.isEmpty() && !GitHubAgent.isSafeRepository(value)) {
+            throw new IllegalArgumentException("Informe o repositório no formato dono/nome.");
+        }
+        return value;
+    }
+
+    private void runGitHubManualTool(String tool, JSONObject args) {
+        final String token = getSecret("github_token");
+        if (token.isEmpty()) {
+            Toast.makeText(this, "Conecte o GitHub primeiro.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (!networkAllowed()) {
+            Toast.makeText(this, "Habilite a internet em Ajustes para acessar o GitHub.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        try {
+            String repository = selectedGitHubRepository();
+            if (repository.isEmpty()) throw new IllegalArgumentException("Informe dono/nome do repositório.");
+            args.put("repository", repository);
+        } catch (Exception error) {
+            Toast.makeText(this, error.getMessage(), Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (githubToolsStatus != null) githubToolsStatus.setText("Consultando GitHub...");
+        runAsync(() -> GitHubAgent.execute(token, tool, args, this::confirmGitHubAction),
+                result -> {
+                    if (githubToolsStatus != null) githubToolsStatus.setText(result);
+                    if (result.startsWith("Erro:")) Toast.makeText(this, result, Toast.LENGTH_LONG).show();
+                });
+    }
+
+    private boolean confirmGitHubAction(String action, String details) throws Exception {
+        CountDownLatch latch = new CountDownLatch(1);
+        AtomicBoolean approved = new AtomicBoolean(false);
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) {
+                latch.countDown();
+                return;
+            }
+            new AlertDialog.Builder(this)
+                    .setTitle("Confirmar ação no GitHub")
+                    .setMessage(action + "\n\n" + details
+                            + "\n\nA IA poderá executar esta alteração com o token conectado.")
+                    .setPositiveButton("Confirmar e executar", (dialog, which) -> {
+                        approved.set(true);
+                        latch.countDown();
+                    })
+                    .setNegativeButton("Cancelar", (dialog, which) -> latch.countDown())
+                    .setOnCancelListener(dialog -> latch.countDown())
+                    .show();
+        });
+        if (!latch.await(2, TimeUnit.MINUTES)) return false;
+        return approved.get();
+    }
+
+    private String chatWithGitHubTools(JSONArray messages, String baseUrl,
+                                       String apiKey, String model) throws Exception {
+        String githubTokenValue = networkAllowed() ? getSecret("github_token") : "";
+        JSONArray tools = githubTokenValue.isEmpty() ? null : GitHubAgent.toolDefinitions();
+        int executed = 0;
+        for (int round = 0; round < 5; round++) {
+            JSONObject assistant;
+            try {
+                assistant = ApiClient.chatMessage(baseUrl, apiKey, model, messages, tools);
+            } catch (Exception error) {
+                String lower = error.getMessage() == null ? ""
+                        : error.getMessage().toLowerCase(java.util.Locale.ROOT);
+                if (tools != null && (lower.contains("tool") || lower.contains("function")
+                        || lower.contains("unsupported") || lower.contains("not support"))) {
+                    messages.put(new JSONObject().put("role", "system").put("content",
+                            "Este provedor não aceitou function calling. Não afirme ter usado GitHub; responda apenas com o contexto disponível."));
+                    return ApiClient.chat(baseUrl, apiKey, model, messages);
+                }
+                throw error;
+            }
+            JSONArray calls = assistant.optJSONArray("tool_calls");
+            if (calls == null || calls.length() == 0) {
+                Object content = assistant.opt("content");
+                return content == null ? "A IA não retornou texto." : content.toString();
+            }
+            messages.put(assistant);
+            for (int i = 0; i < calls.length(); i++) {
+                if (++executed > 8) {
+                    messages.put(new JSONObject().put("role", "system").put("content",
+                            "Limite de oito operações GitHub por mensagem atingido. Resuma o que já foi verificado."));
+                    return ApiClient.chat(baseUrl, apiKey, model, messages);
+                }
+                JSONObject call = calls.optJSONObject(i);
+                JSONObject function = call == null ? null : call.optJSONObject("function");
+                String name = function == null ? "" : function.optString("name", "");
+                String raw = function == null ? "{}" : function.optString("arguments", "{}");
+                String result;
+                try {
+                    if (tools == null || githubTokenValue.isEmpty()) {
+                        throw new Exception("GitHub não está conectado ou a internet está desativada.");
+                    }
+                    JSONObject args = new JSONObject(raw);
+                    String selected = settings.getString(KEY_GITHUB_REPO, "");
+                    if (!args.has("repository") && !selected.isEmpty()) args.put("repository", selected);
+                    result = GitHubAgent.execute(githubTokenValue, name, args, this::confirmGitHubAction);
+                } catch (Exception error) {
+                    result = "A ferramenta não foi concluída: " + error.getMessage();
+                }
+                messages.put(new JSONObject().put("role", "tool")
+                        .put("tool_call_id", call == null ? "" : call.optString("id", ""))
+                        .put("content", result));
+            }
+        }
+        messages.put(new JSONObject().put("role", "system").put("content",
+                "O limite de chamadas de ferramentas foi atingido. Informe claramente os resultados que conseguiu obter."));
+        return ApiClient.chat(baseUrl, apiKey, model, messages);
+    }
+
+    private String localChatWithGitHubTools(String modelPath, String userText,
+                                              List<Attachment> selected, String searchContext,
+                                              String normalPrompt) throws Exception {
+        String token = networkAllowed() ? getSecret("github_token") : "";
+        String lower = userText == null ? "" : userText.toLowerCase(java.util.Locale.ROOT);
+        boolean githubIntent = lower.contains("github") || lower.contains("repositório")
+                || lower.contains("repositorio") || lower.contains(" branch")
+                || lower.contains("commit") || lower.contains("issue")
+                || lower.contains("pull request") || lower.contains("ações do github")
+                || lower.contains("arquivo do repo");
+        if (token.isEmpty() || !githubIntent) return LocalLlama.generate(modelPath, normalPrompt);
+
+        String selectedRepo = settings.getString(KEY_GITHUB_REPO, "");
+        String planner = "Você é um planejador de ferramentas GitHub. Decida se uma ferramenta é necessária "
+                + "para atender ao pedido. Retorne APENAS um JSON válido sem markdown: "
+                + "{\"tool\":\"nome\",\"arguments\":{...}}. "
+                + "Se não precisar de ferramenta, retorne {\"tool\":\"none\"}. "
+                + "Ferramentas: github_list_repositories; github_list_directory(repository,path,ref); "
+                + "github_read_file(repository,path,ref); github_search_code(repository,query); "
+                + "github_list_branches(repository); github_list_commits(repository,branch); "
+                + "github_list_issues(repository,state); github_list_pull_requests(repository,state); "
+                + "github_list_workflow_runs(repository,branch); github_create_issue(repository,title,body); "
+                + "github_create_file(repository,path,content,message,branch); "
+                + "github_update_file(repository,path,content,message,branch); "
+                + "github_create_pull_request(repository,title,head,base,body); "
+                + "github_add_issue_comment(repository,issue_number,body); "
+                + "github_rerun_failed_workflow(repository,run_id). "
+                + "Repositório selecionado: " + selectedRepo + ". "
+                + "Nunca invente repositório ou caminho. Pedido: " + userText;
+        String planned = LocalLlama.generate(modelPath, planner);
+        JSONObject plan = extractJsonObject(planned);
+        if (plan == null) return LocalLlama.generate(modelPath, normalPrompt);
+        String tool = plan.optString("tool", "none");
+        if (tool.isEmpty() || "none".equalsIgnoreCase(tool)) return LocalLlama.generate(modelPath, normalPrompt);
+        JSONObject args = plan.optJSONObject("arguments");
+        if (args == null) args = new JSONObject();
+        if (!args.has("repository") && !selectedRepo.isEmpty()) args.put("repository", selectedRepo);
+        String toolResult;
+        try {
+            toolResult = GitHubAgent.execute(token, tool, args, this::confirmGitHubAction);
+        } catch (Exception error) {
+            toolResult = "A ferramenta não foi concluída: " + error.getMessage();
+        }
+        String finalPrompt = normalPrompt + "\n\nResultado real da ferramenta GitHub (" + tool
+                + "):\n" + toolResult
+                + "\n\nResponda ao pedido original usando somente o resultado acima. "
+                + "Deixe claro se a operação foi cancelada ou falhou.";
+        return LocalLlama.generate(modelPath, finalPrompt);
+    }
+
+    private JSONObject extractJsonObject(String text) {
+        if (text == null) return null;
+        int start = text.indexOf('{');
+        int end = text.lastIndexOf('}');
+        if (start < 0 || end <= start) return null;
+        try { return new JSONObject(text.substring(start, end + 1)); }
+        catch (Exception ignored) { return null; }
+    }
+
     private void connectGitHub() {
         String token = githubToken == null ? "" : githubToken.getText().toString().trim();
         if (!token.isEmpty()) {
