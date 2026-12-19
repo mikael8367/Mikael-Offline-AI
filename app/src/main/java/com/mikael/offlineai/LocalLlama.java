@@ -46,10 +46,8 @@ public final class LocalLlama {
         if (result == null || result.isEmpty()) {
             throw new Exception("O modelo local não retornou uma resposta.");
         }
-        if (result.startsWith("O motor ") || result.startsWith("Falha ")
-                || result.startsWith("Não foi possível") || result.startsWith("Nenhum modelo")
-                || result.startsWith("Digite ") || result.startsWith("A mensagem ")) {
-            throw new Exception(result);
+        if (result.startsWith("ERROR: ")) {
+            throw new Exception(result.substring("ERROR: ".length()));
         }
         return result;
     }
