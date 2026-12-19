@@ -688,8 +688,20 @@ public class MainActivity extends Activity {
                 return;
             }
             takePersistablePermission(uri, data.getFlags());
-            Toast.makeText(this, "Arquivo selecionado: " + name
-                    + ". O motor local ainda não está integrado.", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Importando modelo GGUF...", Toast.LENGTH_SHORT).show();
+            io.execute(() -> {
+                try {
+                    File imported = ModelCatalog.importModel(this, uri, name);
+                    runOnUiThread(() -> {
+                        Toast.makeText(this, "Modelo importado: " + imported.getName()
+                                + ". O motor local ainda precisa ser integrado.", Toast.LENGTH_LONG).show();
+                        if (selectedTab == 1) showTab(1, false);
+                    });
+                } catch (Exception error) {
+                    runOnUiThread(() -> Toast.makeText(this,
+                            "Falha ao importar: " + error.getMessage(), Toast.LENGTH_LONG).show());
+                }
+            });
             return;
         }
         if (requestCode == PICK_CHAT_FILES) {
