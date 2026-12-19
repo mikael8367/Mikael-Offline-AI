@@ -6,6 +6,9 @@ import android.net.Uri;
 import android.os.Environment;
 
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -84,6 +87,53 @@ public final class ModelCatalog {
 
     public static File localFile(Context context, Model model) {
         return new File(modelDirectory(context), model.fileName);
+    }
+
+    public static File importModel(Context context, Uri source, String requestedName) throws Exception {
+        if (!ModelFileValidator.hasGgufExtension(requestedName)) {
+            throw new IllegalArgumentException("O arquivo precisa ter a extensão .gguf.");
+        }
+        String safeName = requestedName.replaceAll("[^a-zA-Z0-9._-]", "_");
+        if (safeName.isEmpty() || safeName.startsWith(".")) {
+            throw new IllegalArgumentException("Nome de arquivo inválido.");
+        }
+        File folder = modelDirectory(context);
+        if (!folder.exists() && !folder.mkdirs()) {
+            throw new IllegalStateException("Não foi possível criar a pasta de modelos.");
+        }
+        File destination = new File(folder, safeName);
+        if (!destination.getCanonicalFile().getParentFile().equals(folder.getCanonicalFile())) {
+            throw new SecurityException("Destino do arquivo inválido.");
+        }
+        if (destination.exists()) {
+            throw new IllegalStateException("Já existe um modelo com esse nome.");
+        }
+
+        File temporary = new File(folder, safeName + ".part");
+        long total = 0L;
+        try (InputStream input = context.getContentResolver().openInputStream(source);
+             FileOutputStream output = new FileOutputStream(temporary)) {
+            if (input == null) throw new IllegalStateException("Não foi possível abrir o arquivo selecionado.");
+            byte[] buffer = new byte[64 * 1024];
+            int count;
+            while ((count = input.read(buffer)) != -1) {
+                total += count;
+                if (total > 2L * 1024L * 1024L * 1024L) {
+                    throw new IllegalArgumentException("O arquivo GGUF excede o limite de 2 GB.");
+                }
+                output.write(buffer, 0, count);
+            }
+            output.flush();
+        } catch (Exception error) {
+            temporary.delete();
+            throw error;
+        }
+
+        if (total == 0L || !temporary.renameTo(destination)) {
+            temporary.delete();
+            throw new IllegalStateException("Não foi possível concluir a importação do modelo.");
+        }
+        return destination;
     }
 
     public static long download(Context context, Model model) {
