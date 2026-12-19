@@ -41,8 +41,11 @@ import java.net.URLConnection;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 public class MainActivity extends Activity {
@@ -57,6 +60,7 @@ public class MainActivity extends Activity {
     private static final String KEY_LOCAL_ENABLED = "local_ai_enabled";
     private static final String KEY_LOCAL_MODEL_PATH = "local_model_path";
     private static final String KEY_LOCAL_MODEL_NAME = "local_model_name";
+    private static final String KEY_GITHUB_REPO = "github_selected_repo";
     private static final int MAX_ATTACHMENTS = 5;
     private static final int MAX_IMAGE_BYTES = 4 * 1024 * 1024;
     private static final int MAX_TEXT_BYTES = 300 * 1024;
@@ -89,6 +93,10 @@ public class MainActivity extends Activity {
     private Spinner providerSpinner;
     private EditText githubToken;
     private TextView githubStatus;
+    private TextView githubToolsStatus;
+    private EditText githubRepositoryField;
+    private EditText githubPathField;
+    private EditText githubSearchField;
 
     private static final class Attachment {
         final Uri uri;
@@ -431,7 +439,8 @@ public class MainActivity extends Activity {
         page.addView(gap(8));
         page.addView(card("TOKEN PESSOAL",
                 "Cole um token fine-grained do GitHub. Ele fica criptografado no Android Keystore e é enviado somente para api.github.com. " +
-                "Nesta versão, a integração consulta sua conta e lista repositórios; não faz commits nem altera arquivos."));
+                "A IA pode ler arquivos, pesquisar código e consultar branches, commits, issues, pull requests e Actions. " +
+                "Escritas exigem confirmação na tela. Não existe ferramenta de apagar arquivos ou mesclar pull requests."));
         page.addView(gap(10));
 
         githubToken = new EditText(this);
@@ -471,6 +480,50 @@ public class MainActivity extends Activity {
         githubStatus.setPadding(0, dp(7), 0, 0);
         statusBox.addView(githubStatus);
         page.addView(statusBox);
+        page.addView(gap(12));
+
+        page.addView(text("REPOSITÓRIO PARA A IA", 15, primaryText, true));
+        githubRepositoryField = editField("dono/nome-do-repositório",
+                settings.getString(KEY_GITHUB_REPO, ""), false);
+        page.addView(githubRepositoryField);
+        page.addView(gap(7));
+        page.addView(card("FERRAMENTAS NO CHAT",
+                "Depois de conectar, selecione um repositório aqui. No chat, peça: leia README.md, liste uma pasta, procure uma função, mostre branches, commits, issues ou pull requests. A IA chama ferramentas reais do GitHub quando o provedor oferece function calling. No modo offline, ela tenta planejar uma ferramenta com o modelo local."));
+        page.addView(gap(8));
+        githubPathField = editField("Caminho no repositório (ex.: README.md ou app/src)", "", false);
+        page.addView(githubPathField);
+        page.addView(gap(7));
+        page.addView(actionButton("Listar arquivos da pasta", () -> runGitHubManualTool(
+                "github_list_directory", new JSONObject().put("path", githubPathField.getText().toString())),
+                surface2));
+        page.addView(gap(7));
+        page.addView(actionButton("Ler arquivo", () -> runGitHubManualTool(
+                "github_read_file", new JSONObject().put("path", githubPathField.getText().toString())),
+                surface2));
+        page.addView(gap(8));
+        githubSearchField = editField("Pesquisar código neste repositório", "", false);
+        page.addView(githubSearchField);
+        page.addView(gap(7));
+        page.addView(actionButton("Pesquisar código", () -> runGitHubManualTool(
+                "github_search_code", new JSONObject().put("query", githubSearchField.getText().toString())),
+                surface2));
+        page.addView(gap(8));
+        page.addView(actionButton("Consultar branches", () -> runGitHubManualTool(
+                "github_list_branches", new JSONObject()), surface2));
+        page.addView(gap(7));
+        page.addView(actionButton("Consultar commits", () -> runGitHubManualTool(
+                "github_list_commits", new JSONObject()), surface2));
+        page.addView(gap(7));
+        page.addView(actionButton("Consultar issues", () -> runGitHubManualTool(
+                "github_list_issues", new JSONObject()), surface2));
+        page.addView(gap(7));
+        page.addView(actionButton("Consultar pull requests", () -> runGitHubManualTool(
+                "github_list_pull_requests", new JSONObject()), surface2));
+        page.addView(gap(7));
+        githubToolsStatus = text("As respostas das ferramentas aparecerão aqui.", 12, secondaryText, false);
+        githubToolsStatus.setPadding(dp(12), dp(12), dp(12), dp(12));
+        githubToolsStatus.setBackground(round(surface, 14));
+        page.addView(githubToolsStatus);
         page.addView(gap(8));
         page.addView(card("PERMISSÕES RECOMENDADAS",
                 "Use somente os repositórios necessários. Para apenas verificar a conta, o token fine-grained não precisa de permissões extras; para consultar metadados de repositórios privados, conceda somente Metadata: Read. " +
@@ -673,7 +726,8 @@ public class MainActivity extends Activity {
                     String searchContext = webSearch == null ? "" : webSearch.toPromptContext();
                     String localPrompt = buildLocalPrompt(text, sentAttachments, searchContext);
                     savedUserText = text.isEmpty() ? "Arquivos de texto anexados" : text;
-                    answer = LocalLlama.generate(localModelPath, localPrompt);
+                    answer = localChatWithGitHubTools(localModelPath, text, sentAttachments,
+                            searchContext, localPrompt);
                 } else {
                     String apiPrompt = text;
                     if (webSearch != null) {
@@ -690,11 +744,20 @@ public class MainActivity extends Activity {
                                 + "nas páginas e cite as fontes como [1], [2] etc. Não invente fatos que não "
                                 + "estejam apoiados pelos resultados.";
                     }
+                    String githubTokenForChat = getSecret("github_token");
+                    if (!githubTokenForChat.isEmpty() && networkAllowed()) {
+                        String selectedRepo = settings.getString(KEY_GITHUB_REPO, "");
+                        systemPrompt += " Você dispõe de ferramentas reais do GitHub. Use-as quando necessário. "
+                                + "Repositório selecionado: "
+                                + (selectedRepo.isEmpty() ? "nenhum; liste repositórios ou peça dono/nome" : selectedRepo)
+                                + ". Nunca afirme que leu, pesquisou ou alterou algo sem executar a ferramenta "
+                                + "e verificar o resultado. Operações de escrita exigem confirmação do usuário.";
+                    }
                     messages.put(new JSONObject().put("role", "system").put("content", systemPrompt));
                     int start = Math.max(0, history.size() - 12);
                     for (int i = start; i < history.size(); i++) messages.put(history.get(i));
                     messages.put(built.requestMessage);
-                    answer = ApiClient.chat(baseUrl, apiKey, apiModel, messages);
+                    answer = chatWithGitHubTools(messages, baseUrl, apiKey, apiModel);
                     savedUserText = text;
                 }
 
