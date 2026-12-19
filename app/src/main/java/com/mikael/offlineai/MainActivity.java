@@ -111,6 +111,12 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        if (content != null && selectedTab == 1) showTab(1, false);
+    }
+
+    @Override
     protected void onDestroy() {
         super.onDestroy();
         io.shutdown();
@@ -266,6 +272,13 @@ public class MainActivity extends Activity {
         attachRow.addView(photo, new LinearLayout.LayoutParams(0, dp(44), 1f));
         attachRow.addView(file, new LinearLayout.LayoutParams(0, dp(44), 1f));
         page.addView(attachRow);
+        if (!attachments.isEmpty()) {
+            page.addView(gap(6));
+            page.addView(actionButton("Limpar anexos", () -> {
+                attachments.clear();
+                showTab(0, false);
+            }, surface2));
+        }
         page.addView(gap(8));
         TextView send = actionButton(sending ? "Enviando..." : "Enviar mensagem", this::sendMessage, accent);
         send.setEnabled(!sending);
@@ -292,8 +305,10 @@ public class MainActivity extends Activity {
 
         for (ModelCatalog.Model model : ModelCatalog.all()) {
             File file = ModelCatalog.localFile(this, model);
+            boolean downloading = !file.exists() && downloadInProgress(model);
             String status = file.exists()
                     ? "Baixado · " + formatBytes(file.length())
+                    : downloading ? "Download em andamento · veja as notificações do Android"
                     : (model.recommended ? "Recomendado para começar" : "Modelo maior · pode ficar lento");
             LinearLayout modelCard = new LinearLayout(this);
             modelCard.setOrientation(LinearLayout.VERTICAL);
@@ -304,9 +319,11 @@ public class MainActivity extends Activity {
                     12, secondaryText, false);
             detail.setPadding(0, dp(7), 0, dp(10));
             modelCard.addView(detail);
-            TextView download = actionButton(file.exists() ? "Baixado no aparelho" : "Baixar modelo",
-                    () -> downloadModel(model), file.exists() ? surface2 : accent);
-            download.setEnabled(!file.exists());
+            String buttonText = file.exists() ? "Baixado no aparelho"
+                    : downloading ? "Download em andamento" : "Baixar modelo";
+            TextView download = actionButton(buttonText,
+                    () -> downloadModel(model), file.exists() || downloading ? surface2 : accent);
+            download.setEnabled(!file.exists() && !downloading);
             modelCard.addView(download);
             page.addView(modelCard);
             page.addView(gap(10));
@@ -539,7 +556,13 @@ public class MainActivity extends Activity {
             if (isImage(attachment)) {
                 if (++images > 2) throw new Exception("Anexe no máximo duas imagens por mensagem.");
                 byte[] bytes = readBytes(attachment.uri, MAX_IMAGE_BYTES);
-                String mime = attachment.mimeType == null ? "image/jpeg" : attachment.mimeType;
+                String mime = attachment.mimeType == null ? "image/jpeg" : attachment.mimeType.toLowerCase(java.util.Locale.ROOT);
+                if (!("image/jpeg".equals(mime) || "image/jpg".equals(mime)
+                        || "image/png".equals(mime) || "image/webp".equals(mime)
+                        || "image/gif".equals(mime))) {
+                    throw new Exception("Formato de imagem não suportado. Use JPG, PNG, WEBP ou GIF.");
+                }
+                if ("image/jpg".equals(mime)) mime = "image/jpeg";
                 String dataUrl = "data:" + mime + ";base64,"
                         + android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP);
                 JSONObject imageUrl = new JSONObject().put("url", dataUrl);
@@ -708,15 +731,43 @@ public class MainActivity extends Activity {
         return value.toString();
     }
 
+    private boolean downloadInProgress(ModelCatalog.Model model) {
+        long id = settings.getLong("download_" + model.id, -1L);
+        if (id < 0) return false;
+        DownloadManager manager = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+        if (manager == null) return false;
+        Cursor cursor = null;
+        try {
+            cursor = manager.query(new DownloadManager.Query().setFilterById(id));
+            if (cursor != null && cursor.moveToFirst()) {
+                int status = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
+                return status == DownloadManager.STATUS_PENDING
+                        || status == DownloadManager.STATUS_RUNNING
+                        || status == DownloadManager.STATUS_PAUSED;
+            }
+        } catch (Exception ignored) {
+            return false;
+        } finally {
+            if (cursor != null) cursor.close();
+        }
+        return false;
+    }
+
     private void downloadModel(ModelCatalog.Model model) {
         if (!networkAllowed()) {
             Toast.makeText(this, "Ative a internet em Ajustes para baixar modelos.", Toast.LENGTH_LONG).show();
             return;
         }
+        if (downloadInProgress(model)) {
+            Toast.makeText(this, "Esse modelo já está sendo baixado.", Toast.LENGTH_SHORT).show();
+            return;
+        }
         try {
             long id = ModelCatalog.download(this, model);
+            settings.edit().putLong("download_" + model.id, id).apply();
             Toast.makeText(this, "Download iniciado. O Android mostrará o progresso nas notificações.",
                     Toast.LENGTH_LONG).show();
+            showTab(1, false);
         } catch (Exception error) {
             Toast.makeText(this, "Não foi possível iniciar o download: " + error.getMessage(),
                     Toast.LENGTH_LONG).show();
