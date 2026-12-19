@@ -355,8 +355,15 @@ public class MainActivity extends Activity {
         page.addView(clear);
         page.addView(gap(12));
 
-        githubStatus = text("Ainda não conectado.", 13, secondaryText, false);
-        page.addView(card("STATUS E REPOSITÓRIOS", githubStatus.getText().toString()));
+        LinearLayout statusBox = new LinearLayout(this);
+        statusBox.setOrientation(LinearLayout.VERTICAL);
+        statusBox.setPadding(dp(15), dp(14), dp(15), dp(15));
+        statusBox.setBackground(round(surface, 17));
+        statusBox.addView(text("STATUS E REPOSITÓRIOS", 10, accent, true));
+        githubStatus = text("Ainda não conectado.", 13, primaryText, false);
+        githubStatus.setPadding(0, dp(7), 0, 0);
+        statusBox.addView(githubStatus);
+        page.addView(statusBox);
         page.addView(gap(8));
         page.addView(card("PERMISSÕES RECOMENDADAS",
                 "Use somente os repositórios necessários. Para apenas verificar a conta, o token fine-grained não precisa de permissões extras; para consultar metadados de repositórios privados, conceda somente Metadata: Read. " +
