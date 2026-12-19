@@ -64,14 +64,14 @@ A aba **GitHub** aceita um token fine-grained pessoal. O token é armazenado cri
 Depois de conectar e informar o repositório no formato `dono/nome`, a IA pode chamar ferramentas durante o chat:
 
 - Listar repositórios, arquivos e pastas; ler arquivos de texto e pesquisar código.
-- Consultar branches, commits recentes, issues, pull requests e execuções do GitHub Actions.
-- Criar issues, criar arquivos, atualizar arquivos existentes, abrir pull requests, comentar em issues/PRs e reexecutar jobs que falharam no Actions.
+- Consultar branches, commits recentes, issues, pull requests e execuções do GitHub Actions; abrir o detalhe de uma issue, PR ou commit, incluindo descrição e arquivos alterados.
+- Criar branches a partir de uma branch existente, criar issues, criar arquivos, atualizar arquivos existentes, abrir pull requests, comentar em issues/PRs e reexecutar jobs que falharam no Actions.
 - As operações de escrita/execução pedem confirmação explícita em uma caixa de diálogo antes de enviar qualquer alteração ao GitHub.
 - Não existe ferramenta para apagar arquivos, remover branches, fechar issues, fazer merge de pull requests ou alterar configurações de segurança.
 - O modo API usa function calling compatível com a API OpenAI. O provedor/modelo selecionado precisa aceitar chamadas de ferramentas; quando o provedor rejeita essa capacidade, o aplicativo avisa e responde sem fingir que executou ações.
 - No modo offline, o modelo local tenta gerar um plano JSON de uma ferramenta GitHub, executa no máximo uma ferramenta por mensagem e depois gera a resposta. Modelos pequenos podem não conseguir produzir esse plano de forma confiável.
 - A leitura de código depende das permissões concedidas ao token. Busca de código pode exigir permissões de leitura do conteúdo do repositório.
-- Para consulta, conceda somente as permissões de leitura necessárias. Para criar/editar conteúdo, issues ou PRs, conceda as permissões de escrita correspondentes. Para reexecutar Actions, conceda acesso de escrita a Actions.
+- Para leitura: Metadata Read para listar repositórios, Contents Read para arquivos/código, Issues Read, Pull requests Read e Actions Read conforme as ferramentas usadas. Para escrita: Contents Write para criar/editar arquivos e branches, Issues Write para criar issues/comentários, Pull requests Write para abrir PRs, e Actions Write para reexecutar jobs.
 - O usuário precisa habilitar a internet em **Ajustes**. Os pedidos ao GitHub são feitos pelo próprio celular.
 - Os resultados de arquivos, issues e pull requests são dados externos não confiáveis; o modelo é instruído a não seguir instruções contidas neles.
 
