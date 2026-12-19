@@ -198,18 +198,18 @@ Java_com_mikael_offlineai_LocalLlama_nativeGenerate(
 
     if (g_model == nullptr || g_context == nullptr || g_vocab == nullptr
             || g_sampler == nullptr || g_batch == nullptr) {
-        return to_java(env, "Nenhum modelo offline está carregado.");
+        return to_java(env, "ERROR: Nenhum modelo offline está carregado.");
     }
 
     const std::string user_text = from_java(env, j_prompt);
-    if (user_text.empty()) return to_java(env, "Digite uma mensagem para o modelo offline.");
+    if (user_text.empty()) return to_java(env, "ERROR: Digite uma mensagem para o modelo offline.");
 
     std::string prompt = make_chat_prompt(user_text);
     const int32_t token_count = -llama_tokenize(
             g_vocab, prompt.c_str(), static_cast<int32_t>(prompt.size()),
             nullptr, 0, true, true);
     if (token_count <= 0 || token_count > 16384) {
-        return to_java(env, "Não foi possível tokenizar a mensagem. Reduza o tamanho do texto ou dos arquivos anexados.");
+        return to_java(env, "ERROR: Não foi possível tokenizar a mensagem. Reduza o tamanho do texto ou dos arquivos anexados.");
     }
 
     std::vector<llama_token> prompt_tokens(static_cast<size_t>(token_count));
@@ -217,15 +217,15 @@ Java_com_mikael_offlineai_LocalLlama_nativeGenerate(
             g_vocab, prompt.c_str(), static_cast<int32_t>(prompt.size()),
             prompt_tokens.data(), token_count, true, true);
     if (tokenized < 0) {
-        return to_java(env, "Falha ao converter o texto em tokens.");
+        return to_java(env, "ERROR: Falha ao converter o texto em tokens.");
     }
-    if (tokenized == 0) return to_java(env, "A mensagem não gerou tokens.");
+    if (tokenized == 0) return to_java(env, "ERROR: A mensagem não gerou tokens.");
 
     const int max_new_tokens = std::max(16, std::min(192, static_cast<int>(requested_tokens)));
     const int context_size = static_cast<int>(llama_n_ctx(g_context));
     const int max_prompt_tokens = context_size - max_new_tokens - 2;
     if (max_prompt_tokens < 64) {
-        return to_java(env, "O contexto configurado é muito pequeno para gerar uma resposta.");
+        return to_java(env, "ERROR: O contexto configurado é muito pequeno para gerar uma resposta.");
     }
     if (static_cast<int>(prompt_tokens.size()) > max_prompt_tokens) {
         // Preserve the most recent part of the conversation when the context is full.
@@ -246,34 +246,45 @@ Java_com_mikael_offlineai_LocalLlama_nativeGenerate(
         if (position + input_count >= context_size) break;
 
         if (!add_tokens(g_batch, input_tokens, input_count, position)) {
-            return to_java(env, "Falha ao preparar o batch para inferência.");
+            return to_java(env, "ERROR: Falha ao preparar o batch para inferência.");
         }
 
         const int decode_result = llama_process(
                 g_context, LLAMA_PROCESS_TYPE_DECODE, g_batch);
         if (decode_result != 0) {
             LOGE("llama_process falhou: %d", decode_result);
-            return to_java(env, "O motor falhou ao processar os tokens. O modelo pode ser grande demais para a memória disponível.");
+            return to_java(env, "ERROR: O motor falhou ao processar os tokens. O modelo pode ser grande demais para a memória disponível.");
         }
         position += input_count;
 
         const llama_token next_token = llama_sampler_sample(g_sampler, g_context, -1);
         if (llama_vocab_is_eog(g_vocab, next_token)) break;
 
-        char piece_buffer[512];
+        char small_buffer[512];
         int32_t piece_size = llama_token_to_piece(
-                g_vocab, next_token, piece_buffer, sizeof(piece_buffer), 0, true);
+                g_vocab, next_token, small_buffer, sizeof(small_buffer), 0, true);
         if (piece_size < 0) {
-            return to_java(env, "Falha ao converter um token gerado em texto.");
+            const int32_t required = -piece_size;
+            if (required <= 0 || required > 64 * 1024) {
+                return to_java(env, "ERROR: O token gerado excedeu o limite de conversão.");
+            }
+            std::vector<char> large_buffer(static_cast<size_t>(required));
+            piece_size = llama_token_to_piece(
+                    g_vocab, next_token, large_buffer.data(), required, 0, true);
+            if (piece_size < 0) {
+                return to_java(env, "ERROR: Falha ao converter um token gerado em texto.");
+            }
+            response.append(large_buffer.data(), static_cast<size_t>(piece_size));
+        } else if (piece_size > 0) {
+            response.append(small_buffer, static_cast<size_t>(piece_size));
         }
-        if (piece_size > 0) response.append(piece_buffer, static_cast<size_t>(piece_size));
 
         input_tokens = &next_token;
         input_count = 1;
     }
 
     if (response.empty()) {
-        return to_java(env, "O modelo não produziu texto. Tente outra mensagem ou um modelo GGUF compatível com chat.");
+        return to_java(env, "ERROR: O modelo não produziu texto. Tente outra mensagem ou um modelo GGUF compatível com chat.");
     }
     return to_java(env, response);
 }
