@@ -136,7 +136,13 @@ public final class WebSearchClient {
     }
 
     static List<SearchResult> parseResults(String html, int limit) {
-        return parseResults(Jsoup.parse(html), limit, MAX_SNIPPET_LENGTH);
+        return parseResults(html, limit, MAX_SNIPPET_LENGTH);
+    }
+
+    static List<SearchResult> parseResults(String html, int limit, int snippetLimit) {
+        int safeLimit = Math.max(1, Math.min(MAX_RESULTS, limit));
+        int safeSnippet = Math.max(80, Math.min(MAX_SNIPPET_LENGTH, snippetLimit));
+        return parseResults(Jsoup.parse(html), safeLimit, safeSnippet);
     }
 
     private static List<SearchResult> parseResults(Document document, int limit,
