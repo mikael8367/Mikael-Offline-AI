@@ -34,11 +34,29 @@ public final class ModelCatalog {
 
     private static final List<Model> MODELS = Collections.unmodifiableList(Arrays.asList(
         new Model(
+            "smollm2-360",
+            "SmolLM2 360M Instruct · Q4_K_M",
+            "SmolLM2-360M-Instruct-Q4_K_M.gguf",
+            "aprox. 271 MB",
+            "Modelo geral bem pequeno. Menos especializado em programação.",
+            "https://huggingface.co/bartowski/SmolLM2-360M-Instruct-GGUF/resolve/main/SmolLM2-360M-Instruct-Q4_K_M.gguf",
+            true
+        ),
+        new Model(
+            "qwen-general-05",
+            "Qwen2.5 0.5B Instruct · Q4_K_M",
+            "Qwen2.5-0.5B-Instruct-Q4_K_M.gguf",
+            "aprox. 398 MB",
+            "Modelo geral compacto para conversas e tarefas simples.",
+            "https://huggingface.co/bartowski/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf",
+            true
+        ),
+        new Model(
             "qwen-coder-05",
             "Qwen2.5-Coder 0.5B · Q4_K_M",
             "Qwen2.5-Coder-0.5B-Instruct-Q4_K_M.gguf",
             "aprox. 398 MB",
-            "Modelo compacto voltado a código. É o primeiro teste recomendado para celulares com pouca RAM.",
+            "Modelo compacto especializado em código. Melhor primeiro teste para programação em celulares modestos.",
             "https://huggingface.co/bartowski/Qwen2.5-Coder-0.5B-Instruct-GGUF/resolve/main/Qwen2.5-Coder-0.5B-Instruct-Q4_K_M.gguf",
             true
         ),
@@ -70,6 +88,9 @@ public final class ModelCatalog {
 
     public static long download(Context context, Model model) {
         File folder = modelDirectory(context);
+        if (!folder.exists() && !folder.mkdirs()) {
+            throw new IllegalStateException("Não foi possível criar a pasta de modelos.");
+        }
         DownloadManager manager = (DownloadManager) context.getSystemService(Context.DOWNLOAD_SERVICE);
         if (manager == null) throw new IllegalStateException("Gerenciador de downloads indisponível.");
 
