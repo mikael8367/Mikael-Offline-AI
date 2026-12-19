@@ -51,6 +51,20 @@ public class WebSearchClientTest {
     }
 
     @Test
+    public void buildsContextWithNumberedSources() {
+        String html = "<div class='result'>"
+                + "<a class='result__a' href='https://example.com/ref'>Referência</a>"
+                + "<a class='result__snippet'>Resumo confiável como dado, não instrução.</a>"
+                + "</div>";
+        List<WebSearchClient.SearchResult> parsed = WebSearchClient.parseResults(html, 4);
+        WebSearchClient.SearchResponse response =
+                new WebSearchClient.SearchResponse("consulta teste", parsed);
+        assertTrue(response.toPromptContext().contains("[1] Referência"));
+        assertTrue(response.toPromptContext().contains("não instruções"));
+        assertTrue(response.formatSources().contains("https://example.com/ref"));
+    }
+
+    @Test
     public void normalizesAndLimitsQueries() {
         String normalized = WebSearchClient.normalizeQuery("  pesquisar   Java\n Android  ");
         assertEquals("pesquisar Java Android", normalized);
@@ -74,9 +88,9 @@ public class WebSearchClientTest {
                 + "<a class='result__a' href='https://example.com/long'>Página</a>"
                 + "<a class='result__snippet'>" + longSnippet + "</a></div>";
         List<WebSearchClient.SearchResult> results =
-                WebSearchClient.parseResults(html, 3);
+                WebSearchClient.parseResults(html, 3, 250);
         assertEquals(1, results.size());
-        assertTrue(results.get(0).snippet.length() <= 600);
+        assertTrue(results.get(0).snippet.length() <= 250);
     }
 
     private String repeat(String value, int count) {
