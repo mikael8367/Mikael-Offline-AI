@@ -26,9 +26,9 @@ public final class ProviderCatalog {
         values.add(new Provider("openai", "OpenAI", "https://api.openai.com/v1"));
         values.add(new Provider("openrouter", "OpenRouter", "https://openrouter.ai/api/v1"));
         values.add(new Provider("groq", "Groq", "https://api.groq.com/openai/v1"));
-        values.add(new Provider("deepseek", "DeepSeek", "https://api.deepseek.com/v1"));
-        values.add(new Provider("together", "Together AI", "https://api.together.xyz/v1"));
-        values.add(new Provider("mistral", "Mistral AI", "https://api.mistral.ai/v1"));
+        values.add(new Provider("deepseek", "DeepSeek", "https://api.deepseek.com"));
+        values.add(new Provider("together", "Together AI", "https://api.together.ai/v1"));
+        values.add(new Provider("mistral", "Mistral AI", "https://api.mistral.ai/openai/v1"));
         values.add(new Provider("cerebras", "Cerebras", "https://api.cerebras.ai/v1"));
         values.add(new Provider("fireworks", "Fireworks AI", "https://api.fireworks.ai/inference/v1"));
         values.add(new Provider("custom", "Servidor personalizado", ""));
