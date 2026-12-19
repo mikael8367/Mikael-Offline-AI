@@ -657,7 +657,7 @@ public class MainActivity extends Activity {
                     readBytes(attachment.uri, MAX_TEXT_BYTES), StandardCharsets.UTF_8);
             current.append("\n\n--- Arquivo: ").append(attachment.name)
                     .append(" ---\n").append(contents)
-                    .append("\\n--- Fim do arquivo ---");
+                    .append("\n--- Fim do arquivo ---");
         }
 
         if (current.toString().trim().isEmpty()) {
