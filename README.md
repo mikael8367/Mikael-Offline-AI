@@ -57,11 +57,25 @@ Quando o modo API está ativo, o texto de busca e seus resultados são enviados 
 - No modo local: arquivos textuais/código são incorporados ao prompt. Imagens e formatos binários não são processados pelo motor de texto.
 - O texto de cada arquivo anexado é limitado para proteger a memória do dispositivo.
 
-## GitHub
+## GitHub e ferramentas da IA
 
-A conexão por token fine-grained verifica a conta e lista repositórios. O token é protegido com AES-GCM por uma chave do Android Keystore.
+A aba **GitHub** aceita um token fine-grained pessoal. O token é armazenado criptografado com AES-GCM por uma chave do Android Keystore e enviado às chamadas HTTPS da API oficial do GitHub.
 
-A integração GitHub atual é somente leitura. Ela não faz commits, não altera arquivos e não apaga nada.
+Depois de conectar e informar o repositório no formato `dono/nome`, a IA pode chamar ferramentas durante o chat:
+
+- Listar repositórios, arquivos e pastas; ler arquivos de texto e pesquisar código.
+- Consultar branches, commits recentes, issues, pull requests e execuções do GitHub Actions.
+- Criar issues, criar arquivos, atualizar arquivos existentes, abrir pull requests, comentar em issues/PRs e reexecutar jobs que falharam no Actions.
+- As operações de escrita/execução pedem confirmação explícita em uma caixa de diálogo antes de enviar qualquer alteração ao GitHub.
+- Não existe ferramenta para apagar arquivos, remover branches, fechar issues, fazer merge de pull requests ou alterar configurações de segurança.
+- O modo API usa function calling compatível com a API OpenAI. O provedor/modelo selecionado precisa aceitar chamadas de ferramentas; quando o provedor rejeita essa capacidade, o aplicativo avisa e responde sem fingir que executou ações.
+- No modo offline, o modelo local tenta gerar um plano JSON de uma ferramenta GitHub, executa no máximo uma ferramenta por mensagem e depois gera a resposta. Modelos pequenos podem não conseguir produzir esse plano de forma confiável.
+- A leitura de código depende das permissões concedidas ao token. Busca de código pode exigir permissões de leitura do conteúdo do repositório.
+- Para consulta, conceda somente as permissões de leitura necessárias. Para criar/editar conteúdo, issues ou PRs, conceda as permissões de escrita correspondentes. Para reexecutar Actions, conceda acesso de escrita a Actions.
+- O usuário precisa habilitar a internet em **Ajustes**. Os pedidos ao GitHub são feitos pelo próprio celular.
+- Os resultados de arquivos, issues e pull requests são dados externos não confiáveis; o modelo é instruído a não seguir instruções contidas neles.
+
+As operações de escrita usam os endpoints de conteúdo/issues/pull requests/Actions e exibem a prévia da alteração quando possível. Atualização de arquivo consulta o SHA atual antes de fazer o commit, para evitar sobrescrever alterações feitas por outra pessoa entre a leitura e a confirmação.
 
 ## Segurança e privacidade
 
