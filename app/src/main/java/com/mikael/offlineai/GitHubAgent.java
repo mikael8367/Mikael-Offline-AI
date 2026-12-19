@@ -49,10 +49,10 @@ public final class GitHubAgent {
                         new String[]{"repository"}));
         addTool(tools, "github_list_pull_requests", "Lista pull requests do repositório.",
                 schema(new String[]{"repository"}, new String[]{"repository","state"},
-                        new String[]{"repository","state"}));
+                        new String[]{"repository"}));
         addTool(tools, "github_list_workflow_runs", "Consulta execuções recentes do GitHub Actions.",
                 schema(new String[]{"repository"}, new String[]{"repository","branch"},
-                        new String[]{"repository","branch"}));
+                        new String[]{"repository"}));
         addTool(tools, "github_create_issue", "Cria uma issue. Sempre pede confirmação antes de gravar.",
                 schema(new String[]{"repository","title"}, new String[]{"repository","title","body"},
                         new String[]{"repository","title"}));
@@ -63,7 +63,7 @@ public final class GitHubAgent {
         addTool(tools, "github_update_file", "Atualiza o conteúdo de um arquivo existente. Pede confirmação e usa o SHA atual para evitar sobrescrever mudanças concorrentes.",
                 schema(new String[]{"repository","path","content","message"},
                         new String[]{"repository","path","content","message","branch"},
-                        new String[]{"repository","path","content","message","branch"}));
+                        new String[]{"repository","path","content","message"}));
         addTool(tools, "github_create_pull_request", "Abre um pull request entre duas branches. Pede confirmação.",
                 schema(new String[]{"repository","title","head","base"},
                         new String[]{"repository","title","head","base","body"},
@@ -194,7 +194,7 @@ public final class GitHubAgent {
         if(!"base64".equalsIgnoreCase(encoding)) {
             String download=file.optString("download_url","");
             if(download.isEmpty()) throw new Exception("GitHub não retornou o conteúdo base64.");
-            Response raw=request("GET",download,token,null);
+            Response raw=requestRaw(download);
             return clip(raw.body,30000);
         }
         String data=file.optString("content","").replaceAll("\\s","");
@@ -272,7 +272,9 @@ public final class GitHubAgent {
         if(update)payload.put("sha",sha);
         Response r=request("PUT",url,token,payload);
         JSONObject json=new JSONObject(r.body);
-        return verb+" concluído: "+json.optJSONObject("content").optString("html_url",r.body);
+        JSONObject savedContent = json.optJSONObject("content");
+        String html = savedContent == null ? "" : savedContent.optString("html_url", "");
+        return verb+" concluído: "+(html.isEmpty()?r.body:html);
     }
 
     private static String createPullRequest(String token,String repo,JSONObject args,Confirmation confirmation)throws Exception{
@@ -354,6 +356,21 @@ public final class GitHubAgent {
     private static String clip(String value,int max){
         if(value==null)return "";
         return value.length()<=max?value:value.substring(0,max)+"\n[conteúdo cortado]";
+    }
+
+    private static Response requestRaw(String address)throws Exception{
+        if(address==null || !address.startsWith("https://raw.githubusercontent.com/")
+                || address.contains("@")) throw new Exception("Endereço de download do arquivo não permitido.");
+        HttpURLConnection c=(HttpURLConnection)new URL(address).openConnection();
+        c.setRequestMethod("GET"); c.setConnectTimeout(15000); c.setReadTimeout(30000);
+        c.setRequestProperty("Accept","text/plain, application/octet-stream");
+        try{
+            int code=c.getResponseCode();
+            InputStream stream=code>=200&&code<300?c.getInputStream():c.getErrorStream();
+            String raw=stream==null?"":readLimited(stream,LIMIT);
+            if(code<200||code>=300)throw new Exception("Download do conteúdo falhou com HTTP "+code+".");
+            return new Response(code,raw);
+        }finally{c.disconnect();}
     }
 
     private static Response requestAllowNotFound(String method,String address,String token,JSONObject body)throws Exception{
