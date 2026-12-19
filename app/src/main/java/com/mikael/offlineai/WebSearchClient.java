@@ -81,7 +81,14 @@ public final class WebSearchClient {
     private WebSearchClient() {}
 
     public static SearchResponse search(String rawQuery) throws Exception {
+        return search(rawQuery, MAX_RESULTS, MAX_SNIPPET_LENGTH);
+    }
+
+    static SearchResponse search(String rawQuery, int resultLimit,
+                                 int snippetLimit) throws Exception {
         String query = normalizeQuery(rawQuery);
+        int safeResultLimit = Math.max(1, Math.min(MAX_RESULTS, resultLimit));
+        int safeSnippetLimit = Math.max(80, Math.min(MAX_SNIPPET_LENGTH, snippetLimit));
         if (query.isEmpty()) {
             throw new IllegalArgumentException("Digite uma pergunta para pesquisar na internet.");
         }
@@ -112,7 +119,7 @@ public final class WebSearchClient {
             throw new Exception("O buscador bloqueou esta consulta automática. Tente novamente mais tarde ou pesquise no navegador.");
         }
 
-        List<SearchResult> results = parseResults(document, MAX_RESULTS);
+        List<SearchResult> results = parseResults(document, safeResultLimit, safeSnippetLimit);
         if (results.isEmpty()) {
             throw new Exception("O buscador não retornou resultados. Ele pode estar indisponível ou ter recusado a consulta.");
         }
@@ -129,10 +136,11 @@ public final class WebSearchClient {
     }
 
     static List<SearchResult> parseResults(String html, int limit) {
-        return parseResults(Jsoup.parse(html), limit);
+        return parseResults(Jsoup.parse(html), limit, MAX_SNIPPET_LENGTH);
     }
 
-    private static List<SearchResult> parseResults(Document document, int limit) {
+    private static List<SearchResult> parseResults(Document document, int limit,
+                                                   int snippetLimit) {
         List<SearchResult> results = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         Elements cards = document.select(".result");
@@ -148,8 +156,8 @@ public final class WebSearchClient {
             String snippet = snippetElement == null ? "" : snippetElement.text().trim();
 
             if (title.isEmpty() || url.isEmpty() || !seen.add(url)) continue;
-            if (snippet.length() > MAX_SNIPPET_LENGTH) {
-                snippet = snippet.substring(0, MAX_SNIPPET_LENGTH).trim();
+            if (snippet.length() > snippetLimit) {
+                snippet = snippet.substring(0, snippetLimit).trim();
             }
             results.add(new SearchResult(title, url, snippet));
         }
@@ -160,7 +168,9 @@ public final class WebSearchClient {
         if (rawHref == null || rawHref.trim().isEmpty()) return "";
         String href = rawHref.trim();
         try {
-            URI uri = URI.create(href.startsWith("//") ? "https:" + href : href);
+            if (href.startsWith("//")) href = "https:" + href;
+            else if (href.startsWith("/")) href = "https://duckduckgo.com" + href;
+            URI uri = URI.create(href);
             String host = uri.getHost();
             if (host != null && (host.equalsIgnoreCase("duckduckgo.com")
                     || host.endsWith(".duckduckgo.com"))) {
