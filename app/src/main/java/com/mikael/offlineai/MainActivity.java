@@ -15,6 +15,7 @@ import android.view.View;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -65,7 +66,7 @@ public class MainActivity extends Activity {
         navigation.setPadding(dp(10), dp(8), dp(10), dp(12));
         navigation.setBackgroundColor(Color.rgb(20, 24, 34));
 
-        String[] labels = {"⌂\\nInício", "▣\\nModelos", "⚙\\nConfig."};
+        String[] labels = {"⌂\nInício", "▣\nModelos", "⚙\nConfig."};
         tabViews = new TextView[3];
         for (int i = 0; i < labels.length; i++) {
             final int tab = i;
@@ -99,18 +100,24 @@ public class MainActivity extends Activity {
         }
 
         View page = tab == 0 ? createHome() : tab == 1 ? createModels() : createSettings();
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setClipToPadding(false);
+        scroll.setBackgroundColor(background);
+        scroll.addView(page, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
         if (animate && content.getChildCount() > 0) {
             View old = content.getChildAt(0);
             old.animate().alpha(0f).setDuration(90).withEndAction(() -> {
                 content.removeAllViews();
-                page.setAlpha(0f);
-                content.addView(page);
-                page.animate().alpha(1f).setDuration(150).start();
+                scroll.setAlpha(0f);
+                content.addView(scroll);
+                scroll.animate().alpha(1f).setDuration(150).start();
             }).start();
         } else {
             content.removeAllViews();
-            content.addView(page);
-            page.setAlpha(1f);
+            content.addView(scroll);
+            scroll.setAlpha(1f);
         }
     }
 
@@ -147,7 +154,7 @@ public class MainActivity extends Activity {
         String name = prefs.getString(KEY_MODEL_NAME, "");
         TextView current = text("", 14, primaryText, false);
         current.setText(name.isEmpty() ? "Nenhum arquivo selecionado" :
-                name + "\\n\\nArquivo selecionado, mas ainda não executado por um motor de IA.");
+                name + "\n\nArquivo selecionado, mas ainda não executado por um motor de IA.");
         page.addView(card("ARQUIVO SELECIONADO", current.getText().toString()));
         page.addView(gap(14));
         page.addView(actionButton("Selecionar modelo GGUF", this::openModelPicker));
@@ -173,7 +180,7 @@ public class MainActivity extends Activity {
         page.addView(card("CONEXÃO",
                 "Projeto planejado para funcionar offline. Nenhuma chave de API é necessária nesta base."));
         page.addView(gap(10));
-        page.addView(card("VERSÃO", "Mikael Offline AI 0.1.0\\nBuild inicial de depuração."));
+        page.addView(card("VERSÃO", "Mikael Offline AI 0.1.0\nBuild inicial de depuração."));
         page.addView(gap(10));
         page.addView(card("SOBRE O APK",
                 "O GitHub Actions compila o APK e disponibiliza o arquivo na seção de artefatos da execução."));
@@ -212,9 +219,11 @@ public class MainActivity extends Activity {
         }
 
         try {
-            getContentResolver().takePersistableUriPermission(
-                    uri, data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        } catch (SecurityException ignored) {
+            int readPermission = data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION;
+            if (readPermission != 0) {
+                getContentResolver().takePersistableUriPermission(uri, readPermission);
+            }
+        } catch (SecurityException | IllegalArgumentException ignored) {
             // Alguns provedores não oferecem permissão persistente.
         }
 
