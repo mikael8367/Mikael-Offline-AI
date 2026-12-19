@@ -194,7 +194,7 @@ public final class GitHubAgent {
         if(!"base64".equalsIgnoreCase(encoding)) {
             String download=file.optString("download_url","");
             if(download.isEmpty()) throw new Exception("GitHub não retornou o conteúdo base64.");
-            Response raw=requestRaw(download);
+            Response raw=requestRawContent(url,token);
             return clip(raw.body,30000);
         }
         String data=file.optString("content","").replaceAll("\\s","");
@@ -369,6 +369,23 @@ public final class GitHubAgent {
             InputStream stream=code>=200&&code<300?c.getInputStream():c.getErrorStream();
             String raw=stream==null?"":readLimited(stream,LIMIT);
             if(code<200||code>=300)throw new Exception("Download do conteúdo falhou com HTTP "+code+".");
+            return new Response(code,raw);
+        }finally{c.disconnect();}
+    }
+
+    private static Response requestRawContent(String address,String token)throws Exception{
+        if(address==null || !address.startsWith(API+"/repos/"))
+            throw new Exception("Endereço GitHub para leitura não permitido.");
+        HttpURLConnection c=(HttpURLConnection)new URL(address).openConnection();
+        c.setRequestMethod("GET"); c.setConnectTimeout(15000); c.setReadTimeout(30000);
+        c.setRequestProperty("Accept","application/vnd.github.raw+json");
+        c.setRequestProperty("Authorization","Bearer "+token);
+        c.setRequestProperty("X-GitHub-Api-Version","2022-11-28");
+        try{
+            int code=c.getResponseCode();
+            InputStream stream=code>=200&&code<300?c.getInputStream():c.getErrorStream();
+            String raw=stream==null?"":readLimited(stream,LIMIT);
+            if(code<200||code>=300)throw new Exception("Leitura do arquivo falhou com HTTP "+code+".");
             return new Response(code,raw);
         }finally{c.disconnect();}
     }
