@@ -505,7 +505,7 @@ public class MainActivity extends Activity {
                 surface2));
         page.addView(gap(7));
         page.addView(actionButton("Ler arquivo", () -> runGitHubManualTool(
-                "github_read_file", new JSONObject().put("path", githubPathField.getText().toString())),
+                "github_read_file", githubArgs("path", githubPathField.getText().toString())),
                 surface2));
         page.addView(gap(8));
         githubSearchField = editField("Pesquisar código neste repositório", "", false);
@@ -532,9 +532,8 @@ public class MainActivity extends Activity {
         githubToolsStatus.setBackground(round(surface, 14));
         page.addView(githubToolsStatus);
         page.addView(gap(8));
-        page.addView(card("PERMISSÕES RECOMENDADAS",
-                "Use somente os repositórios necessários. Para apenas verificar a conta, o token fine-grained não precisa de permissões extras; para consultar metadados de repositórios privados, conceda somente Metadata: Read. " +
-                "Não habilite escrita se você só precisa consultar seus projetos."));
+        page.addView(card("PERMISSÕES DO TOKEN",
+                "Para listar repositórios: Metadata Read. Para ler arquivos e pesquisar código: Contents Read. Para consultar issues/PRs/Actions, habilite Issues Read, Pull requests Read e Actions Read conforme necessário. Para criar ou editar, conceda apenas Contents Write, Issues Write, Pull requests Write ou Actions Write para a ação desejada. Não conceda permissões de administração."));
         return page;
     }
 
@@ -1295,7 +1294,7 @@ public class MainActivity extends Activity {
         String token = networkAllowed() ? getSecret("github_token") : "";
         String lower = userText == null ? "" : userText.toLowerCase(java.util.Locale.ROOT);
         boolean githubIntent = lower.contains("github") || lower.contains("repositório")
-                || lower.contains("repositorio") || lower.contains(" branch")
+                || lower.contains("repositorio") || lower.contains("branch")
                 || lower.contains("commit") || lower.contains("issue")
                 || lower.contains("pull request") || lower.contains("ações do github")
                 || lower.contains("arquivo do repo");
