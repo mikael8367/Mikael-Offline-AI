@@ -32,10 +32,10 @@ public final class GitHubAgent {
                         .put("additionalProperties", false));
         addTool(tools, "github_list_directory", "Lista arquivos e pastas de um diretório do repositório.",
                 schema(new String[]{"repository"}, new String[]{"repository","path","ref"},
-                        new String[]{"repository","path","ref"}));
+                        new String[]{"repository","path"}));
         addTool(tools, "github_read_file", "Lê o conteúdo integral de um arquivo de texto do repositório.",
                 schema(new String[]{"repository","path"}, new String[]{"repository","path","ref"},
-                        new String[]{"repository","path","ref"}));
+                        new String[]{"repository","path"}));
         addTool(tools, "github_search_code", "Pesquisa código em um repositório. Pode exigir permissão Code: Read no token.",
                 schema(new String[]{"repository","query"}, new String[]{"repository","query"},
                         new String[]{"repository","query"}));
@@ -43,10 +43,10 @@ public final class GitHubAgent {
                 schema(new String[]{"repository"}, new String[]{"repository"}, new String[]{"repository"}));
         addTool(tools, "github_list_commits", "Lista commits recentes de uma branch ou do branch padrão.",
                 schema(new String[]{"repository"}, new String[]{"repository","branch"},
-                        new String[]{"repository","branch"}));
+                        new String[]{"repository"}));
         addTool(tools, "github_list_issues", "Lista issues do repositório, incluindo estado e título.",
                 schema(new String[]{"repository"}, new String[]{"repository","state"},
-                        new String[]{"repository","state"}));
+                        new String[]{"repository"}));
         addTool(tools, "github_list_pull_requests", "Lista pull requests do repositório.",
                 schema(new String[]{"repository"}, new String[]{"repository","state"},
                         new String[]{"repository","state"}));
@@ -55,11 +55,11 @@ public final class GitHubAgent {
                         new String[]{"repository","branch"}));
         addTool(tools, "github_create_issue", "Cria uma issue. Sempre pede confirmação antes de gravar.",
                 schema(new String[]{"repository","title"}, new String[]{"repository","title","body"},
-                        new String[]{"repository","title","body"}));
+                        new String[]{"repository","title"}));
         addTool(tools, "github_create_file", "Cria um arquivo novo no repositório. Não sobrescreve arquivos existentes. Pede confirmação.",
                 schema(new String[]{"repository","path","content","message"},
                         new String[]{"repository","path","content","message","branch"},
-                        new String[]{"repository","path","content","message","branch"}));
+                        new String[]{"repository","path","content","message"}));
         addTool(tools, "github_update_file", "Atualiza o conteúdo de um arquivo existente. Pede confirmação e usa o SHA atual para evitar sobrescrever mudanças concorrentes.",
                 schema(new String[]{"repository","path","content","message"},
                         new String[]{"repository","path","content","message","branch"},
@@ -67,7 +67,7 @@ public final class GitHubAgent {
         addTool(tools, "github_create_pull_request", "Abre um pull request entre duas branches. Pede confirmação.",
                 schema(new String[]{"repository","title","head","base"},
                         new String[]{"repository","title","head","base","body"},
-                        new String[]{"repository","title","head","base","body"}));
+                        new String[]{"repository","title","head","base"}));
         addTool(tools, "github_add_issue_comment", "Adiciona comentário a uma issue ou conversa de pull request. Pede confirmação.",
                 schema(new String[]{"repository","issue_number","body"},
                         new String[]{"repository","issue_number","body"},
