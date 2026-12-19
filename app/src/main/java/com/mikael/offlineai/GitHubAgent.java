@@ -95,7 +95,7 @@ public final class GitHubAgent {
             throws Exception {
         JSONObject properties = new JSONObject();
         for (String name : strings) {
-            if ("issue_number".equals(name) || "run_id".equals(name)) {
+            if ("issue_number".equals(name) || "pull_number".equals(name) || "run_id".equals(name)) {
                 properties.put(name, new JSONObject().put("type", "integer"));
             } else {
                 String description = "repository".equals(name) ? "Repositório no formato dono/nome."
@@ -289,7 +289,7 @@ public final class GitHubAgent {
         if(ref==null||ref.trim().isEmpty())throw new Exception("Informe SHA ou referência do commit.");
         Response r=request("GET",API+"/repos/"+repo+"/commits/"+enc(ref.trim()),token,null);
         JSONObject x=new JSONObject(r.body);
-        JSONObject commit=x.optJSONObject("commit"), message=commit==null?null:commit.optJSONObject("message");
+        JSONObject commit=x.optJSONObject("commit");
         String fullMessage=commit==null?"":commit.optString("message","");
         JSONArray files=x.optJSONArray("files"), out=new JSONArray();
         if(files!=null)for(int i=0;i<files.length()&&i<40;i++){
@@ -393,7 +393,7 @@ public final class GitHubAgent {
 
     public static boolean isSafeBranchName(String name){
         if(name==null||name.trim().isEmpty()||name.startsWith("/")||name.endsWith("/")
-                ||name.endsWith(".lock")||name.contains("..")||name.contains("@{")
+                ||name.endsWith(".lock")||name.endsWith(".")||name.contains("..")||name.contains("@{")
                 ||name.contains("//")||name.contains("\\\\")||name.indexOf(' ')>=0)return false;
         return name.matches("[A-Za-z0-9._/-]+");
     }
