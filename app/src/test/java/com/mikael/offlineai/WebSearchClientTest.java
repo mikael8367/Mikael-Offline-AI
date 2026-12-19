@@ -58,6 +58,27 @@ public class WebSearchClientTest {
         assertEquals("", WebSearchClient.normalizeQuery("  "));
     }
 
+
+    @Test
+    public void acceptsRelativeDuckDuckGoRedirectLinks() {
+        String url = WebSearchClient.normalizeResultUrl(
+                "/l/?uddg=https%3A%2F%2Fexample.org%2Farticle");
+        assertEquals("https://example.org/article", url);
+    }
+
+    @Test
+    public void limitsSnippetSizeForSmallLocalContext() {
+        StringBuilder longSnippet = new StringBuilder();
+        for (int i = 0; i < 500; i++) longSnippet.append("a");
+        String html = "<div class='result'>"
+                + "<a class='result__a' href='https://example.com/long'>Página</a>"
+                + "<a class='result__snippet'>" + longSnippet + "</a></div>";
+        List<WebSearchClient.SearchResult> results =
+                WebSearchClient.parseResults(html, 3);
+        assertEquals(1, results.size());
+        assertTrue(results.get(0).snippet.length() <= 600);
+    }
+
     private String repeat(String value, int count) {
         StringBuilder result = new StringBuilder();
         for (int i = 0; i < count; i++) result.append(value);
