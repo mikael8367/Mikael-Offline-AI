@@ -300,7 +300,9 @@ public class MainActivity extends Activity {
         String statusText;
         if (sending) statusText = "Processando...";
         else if (localEnabled) statusText = LocalLlama.isAvailable()
-                ? "Motor llama.cpp · CPU · geração local"
+                ? (settings.getBoolean(KEY_WEB_SEARCH_ENABLED, false)
+                    ? "Motor llama.cpp · CPU · busca web pelo celular"
+                    : "Motor llama.cpp · CPU · geração local")
                 : "Motor local ausente neste APK. Recompile o build ARM64.";
         else statusText = networkAllowed()
                 ? "Internet do aparelho habilitada para chamadas de API."
@@ -585,7 +587,7 @@ public class MainActivity extends Activity {
                 "Os provedores desta lista usam a rota compatível /chat/completions. Nem todos os modelos aceitam imagens."));
         page.addView(gap(10));
         page.addView(card("MODELOS LOCAIS",
-                "O catálogo inicial usa arquivos GGUF hospedados no Hugging Face. Baixar um arquivo não significa que ele já pode ser executado: o runtime local ainda precisa ser integrado."));
+                "O catálogo usa arquivos GGUF. O motor llama.cpp está integrado ao APK ARM64 e pode executar modelos de texto compatíveis. O desempenho depende do tamanho do modelo e da memória livre."));
         page.addView(gap(10));
         page.addView(card("CHAVES E TOKENS",
                 "As chaves de API e o token GitHub são protegidos com criptografia AES-GCM por uma chave do Android Keystore. Deixe o campo vazio para manter a chave já salva."));
