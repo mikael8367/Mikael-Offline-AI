@@ -14,6 +14,8 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.animation.DecelerateInterpolator;
@@ -72,6 +74,7 @@ public class MainActivity extends Activity {
     private TextView[] tabViews;
     private int selectedTab = 0;
     private boolean sending = false;
+    private String chatDraft = "";
 
     private EditText chatInput;
     private TextView attachmentLabel;
@@ -258,6 +261,14 @@ public class MainActivity extends Activity {
         chatInput.setPadding(dp(14), dp(12), dp(14), dp(12));
         chatInput.setBackground(round(surface2, 14));
         chatInput.setImeOptions(EditorInfo.IME_ACTION_SEND);
+        chatInput.setText(chatDraft);
+        chatInput.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                chatDraft = s.toString();
+            }
+            @Override public void afterTextChanged(Editable editable) {}
+        });
         page.addView(chatInput, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
@@ -493,12 +504,10 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "Digite uma mensagem ou anexe uma foto/arquivo.", Toast.LENGTH_SHORT).show();
             return;
         }
-        String providerId = selectedProviderId();
+        String providerId = settings.getString(KEY_PROVIDER, "openai");
         String apiKey = getSecret("api_" + providerId);
-        String baseUrl = providerBaseUrl == null
-                ? settings.getString(KEY_BASE_URL, "") : providerBaseUrl.getText().toString().trim();
-        String model = providerModel == null
-                ? settings.getString(KEY_MODEL_ID, "") : providerModel.getText().toString().trim();
+        String baseUrl = settings.getString(KEY_BASE_URL, "");
+        String model = settings.getString(KEY_MODEL_ID, "");
         if (apiKey.isEmpty() || baseUrl.isEmpty() || model.isEmpty()) {
             Toast.makeText(this, "Configure provedor, API key e ID do modelo em Ajustes.", Toast.LENGTH_LONG).show();
             showTab(3, true);
@@ -507,6 +516,7 @@ public class MainActivity extends Activity {
 
         final List<Attachment> sentAttachments = new ArrayList<>(attachments);
         attachments.clear();
+        chatDraft = "";
         sending = true;
         showTab(0, false);
         if (chatInput != null) chatInput.setText("");
@@ -534,14 +544,15 @@ public class MainActivity extends Activity {
                     history.add(savedUser);
                     history.add(savedAssistant);
                     sending = false;
-                    showTab(0, false);
+                    if (selectedTab == 0) showTab(0, false);
                 });
             } catch (Exception error) {
                 runOnUiThread(() -> {
                     attachments.addAll(sentAttachments);
+                    chatDraft = text;
                     sending = false;
                     history.add(safeMessage("assistant", "Não foi possível enviar: " + error.getMessage()));
-                    showTab(0, false);
+                    if (selectedTab == 0) showTab(0, false);
                 });
             }
         });
@@ -843,8 +854,13 @@ public class MainActivity extends Activity {
 
     private void connectGitHub() {
         String token = githubToken == null ? "" : githubToken.getText().toString().trim();
-        if (!token.isEmpty()) putSecret("github_token", token);
-        else token = getSecret("github_token");
+        if (!token.isEmpty()) {
+            if (!putSecret("github_token", token)) return;
+            githubToken.setText("");
+            githubToken.setHint("Token salvo. Digite para substituir.");
+        } else {
+            token = getSecret("github_token");
+        }
         if (token.isEmpty()) {
             Toast.makeText(this, "Cole seu token GitHub primeiro.", Toast.LENGTH_LONG).show();
             return;
